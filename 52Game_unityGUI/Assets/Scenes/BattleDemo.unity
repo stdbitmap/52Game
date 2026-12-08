@@ -250,6 +250,7 @@ GameObject:
   m_Component:
   - component: {fileID: 671890011}
   - component: {fileID: 671890012}
+  - component: {fileID: 671890013}
   m_Layer: 0
   m_Name: Battle Screen
   m_TagString: Untagged
@@ -284,3 +285,27 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0b9ffeab35d8479d904cb92bbb073d19, type: 3}
   m_Name:
   m_EditorClassIdentifier:
+  seed: 52
+  standaloneScenarioId: technology
+  backgroundArtwork: {fileID: 0}
+--- !u!114 &671890013
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 671890010}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4eff87b2852d4ec0ac23f813bf2f9c60, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  menuMusic: {fileID: 0}
+  mapMusic: {fileID: 0}
+  roomMusic: {fileID: 0}
+  battleMusic: {fileID: 0}
+  musicVolume: 0.7
+  battleIntroSound: {fileID: 0}
+  queueCardSound: {fileID: 0}
+  resolveTurnSound: {fileID: 0}
+  soundVolume: 1

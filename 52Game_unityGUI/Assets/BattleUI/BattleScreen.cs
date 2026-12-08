@@ -10,7 +10,7 @@ namespace Game.UnityUI
 {
     /// <summary>将战斗快照显示在 UI Toolkit 上，并把玩家操作提交给战斗会话。</summary>
     [DisallowMultipleComponent]
-    public sealed class BattleScreen : MonoBehaviour
+    public sealed partial class BattleScreen : MonoBehaviour
     {
         private const int NoSlot = -1;
         private const int NoPointer = -1;
@@ -18,26 +18,27 @@ namespace Game.UnityUI
         private const string DragHint = "将手牌拖到空槽，拖回手牌区可撤回。";
 
         [SerializeField] private int seed = 52;
+        [SerializeField] private string standaloneScenarioId = "technology";
         [SerializeField] private Texture2D backgroundArtwork = null;
 
-        private readonly VisualElement[] _slots = new VisualElement[BattleSnapshot.QueueCapacity];
+        private readonly List<VisualElement> _slots = new List<VisualElement>(BattleSnapshot.MaxQueueCapacity);
         private readonly Dictionary<string, PlayerDeck> _scenarioDecks = new Dictionary<string, PlayerDeck>();
-        private readonly Dictionary<string, Sprite> _artworkByAddress = new Dictionary<string, Sprite>();
         private readonly Dictionary<string, TextAsset> _descriptionByAddress = new Dictionary<string, TextAsset>();
         private readonly System.Random _pileDisplayRandom = new System.Random();
         private IBattleSession _session;
         private PanelSettings _ownedPanel;
         private UiTypography _typography;
+        private GameAudio _audio;
         private VisualElement _screen;
         private string _themeClass;
         private VisualElement _battleShell;
-        private VisualElement _scenarioButtons;
         private VisualElement _queue;
         private VisualElement _hand;
         private ScrollView _handScroll;
         private VisualElement _settlement;
         private VisualElement _dragLayer;
         private Label _round;
+        private Label _roundHealth;
         private VisualElement _roundSteps;
         private Label _benefitCaption;
         private Label _benefit;
@@ -61,6 +62,7 @@ namespace Game.UnityUI
         private Label _settlementTotal;
         private int _lastAnimatedResolvedTurn;
         private int _lastAnimatedImmediateCount;
+        private bool _animatingTurn;
         private Button _endTurn;
         private Button _finishChallenge;
         private Button _restart;
@@ -68,8 +70,9 @@ namespace Game.UnityUI
         private System.Action _onEncounterFinished;
         private string _encounterTitle;
         private Texture2D _encounterBackground;
+        private Sprite _battleBackdrop;
         private RunSession _encounterRun;
-        private int _scenarioIndex;
+        private ScenarioDefinition _standaloneScenario;
 
         private int _dragPointer = NoPointer;
         private int _dragRevision;
@@ -83,13 +86,14 @@ namespace Game.UnityUI
         /// <summary>在启用本组件前传入地图房间的战斗，沿用该局牌组和随机序列。</summary>
         public void BindEncounter(
             IBattleSession session, string title, System.Action onFinished,
-            Texture2D encounterBackground = null, RunSession encounterRun = null)
+            Texture2D encounterBackground = null, RunSession encounterRun = null, GameAudio audio = null)
         {
             _session = session ?? throw new System.ArgumentNullException(nameof(session));
             _encounterTitle = title;
             _onEncounterFinished = onFinished ?? throw new System.ArgumentNullException(nameof(onFinished));
             _encounterBackground = encounterBackground;
             _encounterRun = encounterRun;
+            _audio = audio;
         }
 
         private void OnEnable()
@@ -129,23 +133,27 @@ namespace Game.UnityUI
             var screen = _screen;
             screen.AddToClassList("is-entering");
             // 给样式系统一帧应用起始位置，下一帧开始过渡。
-            screen.schedule.Execute(() => screen.RemoveFromClassList("is-entering")).ExecuteLater(35);
-
-            // 可在场景中指定背景图。资源留空时保留界面的默认底色和遮罩。
-            var artwork = _encounterBackground ? _encounterBackground : backgroundArtwork;
-            if (artwork)
-            {
-                var backdrop = _screen.Q<VisualElement>("battle-backdrop");
-                backdrop.style.backgroundImage = new StyleBackground(artwork);
-            }
+            screen.schedule.Execute(() => screen.RemoveFromClassList("is-entering")).StartingIn(55);
 
             if (_onEncounterFinished == null)
             {
-                BuildScenarioButtons();
+                _standaloneScenario = ScenarioCatalog.TryGet(standaloneScenarioId, out var scenario)
+                    ? scenario : ScenarioCatalog.All[0];
+                _audio = GetComponent<GameAudio>();
+#if UNITY_EDITOR || GAME52_TEST_LEVEL
+                if (Debug.isDebugBuild && gameObject.scene.path == TestLevelPath)
+                {
+                    AttachDebugConsole();
+                    RestartDebugBattle();
+                    return;
+                }
+#endif
+                ApplyBattleBackdrop(_standaloneScenario.Id);
                 StartChallenge();
                 return;
             }
 
+            ApplyBattleBackdrop(_session.Snapshot.Scenario.Id);
             _screen.Q<Label>("battle-title").text = _encounterTitle;
             if (_encounterRun != null)
             {
@@ -154,23 +162,51 @@ namespace Game.UnityUI
                 floor.style.display = DisplayStyle.Flex;
             }
 
-            _scenarioButtons.style.display = DisplayStyle.None;
             _restart.style.display = DisplayStyle.None;
-            Render(_session.Snapshot);
+            Render(_session.Snapshot, animateHand: true, handDelay: 110);
+            UiCurtain.Reveal(_screen);
+        }
+
+        private void ApplyBattleBackdrop(string scenarioId)
+        {
+            var target = _screen.Q<VisualElement>("battle-backdrop");
+            var custom = _encounterBackground ? _encounterBackground : backgroundArtwork;
+            if (_battleBackdrop)
+            {
+                Destroy(_battleBackdrop);
+                _battleBackdrop = null;
+            }
+            if (custom)
+            {
+                _screen.RemoveFromClassList("has-technology-backdrop");
+                target.style.backgroundImage = new StyleBackground(custom);
+                return;
+            }
+
+            int floor = _encounterRun?.State.Floor ?? 1;
+            bool usesTechnologyArt = scenarioId == "technology"
+                && (_encounterRun?.HasGradedEnding ?? (_standaloneScenario?.Id == scenarioId));
+            if (usesTechnologyArt)
+                _battleBackdrop = BattleArt.CreateTechnologyBackdrop(floor);
+            _screen.EnableInClassList("has-technology-backdrop", _battleBackdrop != null);
+            if (!_battleBackdrop)
+                _battleBackdrop = BattleArt.CreateBackdrop(scenarioId, floor, _encounterRun?.Map.Layers.Count ?? RunMap.PhasedFloorCount);
+            target.style.backgroundImage = _battleBackdrop ? new StyleBackground(_battleBackdrop) : StyleKeyword.Null;
         }
 
         private void BindElements()
         {
             _battleShell = _screen.Q<VisualElement>("battle-shell");
             _screen.Q<VisualElement>("arena-grid").generateVisualContent += DrawArena;
-            _scenarioButtons = _screen.Q<VisualElement>("scenario-buttons");
             _queue = _screen.Q<VisualElement>("queue");
+            UiArt.AddFrame(_queue.parent, 4f, bright: true);
             _hand = _screen.Q<VisualElement>("hand");
             _handScroll = _screen.Q<ScrollView>("hand-scroll");
             _settlement = _screen.Q<VisualElement>("settlement");
             _dragLayer = _screen.Q<VisualElement>("drag-layer");
             _dragLayer.pickingMode = PickingMode.Ignore;
             _round = _screen.Q<Label>("round");
+            _roundHealth = _screen.Q<Label>("round-health");
             _roundSteps = _screen.Q<VisualElement>("round-steps");
             _benefitCaption = _screen.Q<Label>("benefit-caption");
             _benefit = _screen.Q<Label>("benefit");
@@ -198,15 +234,17 @@ namespace Game.UnityUI
             _typography.ApplyHudNumber(_benefit);
             _typography.ApplyHudNumber(_settlementTotal);
 
+            _screen.Query<Button>(className: "battle-button").ForEach(button => button.clicked += PlayButtonSound);
             _endTurn.clicked += EndCurrentTurn;
             _finishChallenge.clicked += FinishCurrentChallenge;
             _restart.clicked += StartChallenge;
             _continue.clicked += ContinueRun;
             _drawPileButton.clicked += OpenDrawPile;
             _discardPileButton.clicked += OpenDiscardPile;
-            _closePileButton.clicked += ClosePile;
+            _closePileButton.clicked += DismissPile;
             _inspectDrawButton.clicked += InspectDrawOrder;
             _screen.RegisterCallback<GeometryChangedEvent>(UpdateLayout);
+            _queue.RegisterCallback<GeometryChangedEvent>(ResizeQueue);
             _screen.RegisterCallback<PointerMoveEvent>(MoveDrag);
             _screen.RegisterCallback<PointerUpEvent>(EndDrag);
             _screen.RegisterCallback<PointerCancelEvent>(CancelDrag);
@@ -230,7 +268,7 @@ namespace Game.UnityUI
             Vector2 bottomLeft = new Vector2(width * -0.15f, height);
             Vector2 bottomRight = new Vector2(width * 1.15f, height);
 
-            painter.fillColor = new Color(0.20f, 0.29f, 0.33f, 0.78f);
+            painter.fillColor = new Color(0.11f, 0.20f, 0.22f, 0.56f);
             painter.BeginPath();
             painter.MoveTo(topLeft);
             painter.LineTo(topRight);
@@ -239,7 +277,7 @@ namespace Game.UnityUI
             painter.ClosePath();
             painter.Fill();
 
-            painter.strokeColor = new Color(0.54f, 0.68f, 0.68f, 0.31f);
+            painter.strokeColor = new Color(0.66f, 0.70f, 0.57f, 0.19f);
             painter.lineWidth = 1f;
             painter.BeginPath();
             for (int column = 0; column <= 12; column++)
@@ -276,16 +314,22 @@ namespace Game.UnityUI
 
             ResetDrag();
             ClosePile();
+            CancelSettlementPlayback();
+#if UNITY_EDITOR || GAME52_TEST_LEVEL
+            DetachDebugConsole();
+#endif
+            _screen.Query<Button>(className: "battle-button").ForEach(button => button.clicked -= PlayButtonSound);
             _endTurn.clicked -= EndCurrentTurn;
             _finishChallenge.clicked -= FinishCurrentChallenge;
             _restart.clicked -= StartChallenge;
             _continue.clicked -= ContinueRun;
             _drawPileButton.clicked -= OpenDrawPile;
             _discardPileButton.clicked -= OpenDiscardPile;
-            _closePileButton.clicked -= ClosePile;
+            _closePileButton.clicked -= DismissPile;
             _inspectDrawButton.clicked -= InspectDrawOrder;
             _screen.Q<VisualElement>("arena-grid").generateVisualContent -= DrawArena;
             _screen.UnregisterCallback<GeometryChangedEvent>(UpdateLayout);
+            _queue.UnregisterCallback<GeometryChangedEvent>(ResizeQueue);
             _screen.UnregisterCallback<PointerMoveEvent>(MoveDrag);
             _screen.UnregisterCallback<PointerUpEvent>(EndDrag);
             _screen.UnregisterCallback<PointerCancelEvent>(CancelDrag);
@@ -295,43 +339,30 @@ namespace Game.UnityUI
 
         private void OnDestroy()
         {
+            if (_battleBackdrop)
+            {
+                Destroy(_battleBackdrop);
+            }
             if (_ownedPanel)
             {
                 Destroy(_ownedPanel);
             }
         }
 
-        private void BuildScenarioButtons()
-        {
-            _scenarioButtons.Clear();
-            for (int index = 0; index < BattleDemoContent.Scenarios.Count; index++)
-            {
-                int scenarioIndex = index;
-                var scenario = BattleDemoContent.Scenarios[index];
-                var button = new Button(() => SelectScenario(scenarioIndex))
-                {
-                    name = "scenario-" + scenario.Id,
-                    text = scenario.Name
-                };
-                button.AddToClassList("scenario-button");
-                _scenarioButtons.Add(button);
-            }
-        }
-
-        private void SelectScenario(int index)
-        {
-            if (index != _scenarioIndex)
-            {
-                _scenarioIndex = index;
-                StartChallenge();
-            }
-        }
-
         private void StartChallenge()
         {
+#if UNITY_EDITOR || GAME52_TEST_LEVEL
+            if (_debugChallenge != null)
+            {
+                RestartDebugBattle();
+                return;
+            }
+#endif
             ResetDrag();
-            var scenario = BattleDemoContent.Scenarios[_scenarioIndex];
-            var definition = BattleDemoContent.CreateChallenge(scenario);
+            var scenario = _standaloneScenario;
+            _audio?.PlayMusic(GameMusicCue.Battle, scenario.Id);
+            var definition = scenario.StandaloneBattle;
+            _screen.Q<Label>("battle-title").text = scenario.Terms.Text.BattleTitle;
 
             // 重开只创建新的局内会话，同一剧本继续使用已有的局外牌组。
             if (!_scenarioDecks.TryGetValue(scenario.Id, out var deck))
@@ -342,54 +373,111 @@ namespace Game.UnityUI
 
             _session = new BattleSession(definition, seed, deck);
 
-            for (int index = 0; index < _scenarioButtons.childCount; index++)
-            {
-                _scenarioButtons[index].EnableInClassList("selected", index == _scenarioIndex);
-            }
-
             _handScroll.scrollOffset = Vector2.zero;
-            Render(_session.Snapshot);
+            Render(_session.Snapshot, animateHand: true);
         }
 
         private void EndCurrentTurn() => Submit(new EndTurn(), _session.Snapshot.Revision);
         private void FinishCurrentChallenge() => Submit(new FinishChallenge(), _session.Snapshot.Revision);
+        private void PlayButtonSound() => _audio?.PlaySound(GameSoundCue.ButtonClick);
 
         private void ContinueRun()
         {
-            if (_session.Snapshot.Phase != BattlePhase.Planning)
+            if (!_animatingTurn && _session.Snapshot.Phase != BattlePhase.Planning)
             {
-                var onFinished = _onEncounterFinished;
-                _onEncounterFinished = null;
-                onFinished?.Invoke();
+                CompleteBoundEncounter();
             }
         }
 
-        private void Submit(BattleCommand command, int revision)
+        private void CompleteBoundEncounter()
         {
+            var onFinished = _onEncounterFinished;
+            _onEncounterFinished = null;
+            onFinished?.Invoke();
+        }
+
+        internal void PlayExit(System.Action leave)
+        {
+            if (_animatingTurn)
+            {
+                // 失败先提交给单局，场景交接等已提交的结算演出播完。
+                _exitAfterSettlement = leave;
+                return;
+            }
+            _battleShell.SetEnabled(false);
+            UiCurtain.Cover(_screen, leave);
+        }
+
+        private BattleResult Submit(BattleCommand command, int revision)
+        {
+            if (_animatingTurn)
+            {
+                return null;
+            }
+
             ResetDrag();
+            var before = _session.Snapshot;
+            int healthBefore = _encounterRun?.State.Funds ?? 0;
             var result = _session.Execute(command, revision);
             if (result.Accepted)
             {
-                Render(result.Snapshot);
+                bool settledTurn = result.Snapshot.LastResolvedTurn != before.LastResolvedTurn;
+                if (settledTurn)
+                {
+                    _audio?.PlaySound(GameSoundCue.ResolveTurn);
+                }
+                else if (command is PlaceCard)
+                {
+                    _audio?.PlaySound(GameSoundCue.QueueCard);
+                }
+
+                bool spentHealth = healthBefore > (_encounterRun?.State.Funds ?? 0);
+                if (result.SettlementSteps.Count > 0 && (settledTurn || command is ChooseBattleCard
+                    || result.Snapshot.PendingCardChoice != null || result.SettlementSteps.Any(step => step.Effect?.CardsPushed > 0)))
+                {
+                    PlaySettlement(before, result, settledTurn, spentHealth);
+                }
+                else
+                {
+                    Render(result.Snapshot, animateHand: settledTurn, placedSlot: (command as PlaceCard)?.SlotIndex ?? NoSlot);
+                    if (spentHealth)
+                    {
+                        FlashHealthCost();
+                    }
+                }
+
+                if (_encounterRun?.EncounterLossEndsRun == true)
+                {
+                    CompleteBoundEncounter();
+                }
             }
             else
             {
                 // 拒绝的命令不改布局，可保留手牌滚动位置并显示具体原因。
                 SetFeedback(BattleScreenText.Error(result.Error), isError: true);
             }
+            return result;
         }
 
-        private void Render(BattleSnapshot snapshot)
+        private void Render(BattleSnapshot snapshot, bool animateHand = false, long handDelay = 35,
+            int placedSlot = NoSlot)
         {
             ClosePile();
             bool planning = snapshot.Phase == BattlePhase.Planning;
             RenderHud(snapshot);
             _drawPileButton.text = $"抽牌堆 {snapshot.DrawCount}";
             _discardPileButton.text = $"弃牌堆 {snapshot.DiscardCount}";
+            bool gradedFinal = _encounterRun?.IsGradedFinalEncounter == true;
             SetFeedback(snapshot.Phase switch
             {
+                BattlePhase.Won or BattlePhase.Lost when gradedFinal && _encounterRun.State.Funds > 0 => "最终挑战已结算。",
+                BattlePhase.Lost when gradedFinal => $"{snapshot.Scenario.HealthName}已归零。",
                 BattlePhase.Won => "挑战成功",
                 BattlePhase.Lost => "挑战失败，回合已用完。",
+                _ when snapshot.CanFinishEarly && snapshot.Queue.Any(card => card != null) =>
+                    "馈赠已使本场达标。提前完成会结算队列中剩余的牌。",
+                _ when snapshot.CanFinishEarly && _encounterRun?.TotalBenefitTarget > 0 =>
+                    "本场已达标，可提前完成，也可继续结算以提高累计收益。",
                 _ when snapshot.CanFinishEarly => "收益已达标，可提前完成挑战。",
                 _ when snapshot.ImmediateResolutions.Count > 0 => "馈赠已即时结算，这张牌已移出局内和局外牌组。",
                 _ => DragHint
@@ -397,56 +485,29 @@ namespace Game.UnityUI
 
             _endTurn.SetEnabled(planning);
             bool canContinue = !planning && _onEncounterFinished != null;
+            _continue.text = gradedFinal ? "查看结局" : "继续";
             _continue.style.display = canContinue ? DisplayStyle.Flex : DisplayStyle.None;
             _endTurn.style.display = canContinue ? DisplayStyle.None : DisplayStyle.Flex;
             _finishChallenge.style.display = snapshot.CanFinishEarly ? DisplayStyle.Flex : DisplayStyle.None;
 
-            _queue.Clear();
-            int occupiedSlots = 0;
-            for (int index = 0; index < snapshot.Queue.Count; index++)
-            {
-                var slot = new VisualElement { name = $"slot-{index}" };
-                slot.AddToClassList("queue-slot");
-                bool last = index == snapshot.Queue.Count - 1;
-                slot.EnableInClassList("is-last", last);
-                _slots[index] = slot;
-                _queue.Add(slot);
-
-                var slotIndex = CreateViewLabel($"{index + 1:00}", "slot-index");
-                slotIndex.name = "slot-index";
-                slot.Add(slotIndex);
-
-                var card = snapshot.Queue[index];
-                if (card == null)
-                {
-                    var outline = new VisualElement { name = "slot-outline", pickingMode = PickingMode.Ignore };
-                    outline.AddToClassList("slot-outline");
-                    outline.Add(CreateViewLabel("+", "slot-crosshair"));
-                    slot.Add(outline);
-                }
-                else
-                {
-                    occupiedSlots++;
-                    slot.AddToClassList("is-occupied");
-                    slot.Add(CreateInteractiveCard(card, "queued-card", index, snapshot));
-                }
-
-                if (!last)
-                {
-                    // 箭头只表示结算方向，拖放命中仍由整张卡槽的边界判断。
-                    slot.Add(CreateViewLabel("›", "slot-connector"));
-                }
-            }
-
-            _queueCount.text = $"{occupiedSlots} / {snapshot.Queue.Count}";
-            _handCount.text = $"{snapshot.Hand.Count} 张";
+            RenderQueue(snapshot, placedSlot);
+            _handCount.text = $"{snapshot.Hand.Count} / {BattleSnapshot.HandCapacity}";
             _hand.Clear();
+            long entryDelay = handDelay;
             foreach (var card in snapshot.Hand)
             {
-                _hand.Add(CreateInteractiveCard(card, "hand-card", NoSlot, snapshot));
+                var element = CreateInteractiveCard(card, "hand-card", NoSlot, snapshot);
+                if (animateHand)
+                {
+                    AnimateHandEntry(element, entryDelay);
+                    entryDelay += 28;
+                }
+                _hand.Add(element);
             }
 
             RenderSettlement(snapshot);
+            if (snapshot.PendingCardChoice != null)
+                ShowBattleCardChoice(snapshot);
         }
 
         private void RenderHud(BattleSnapshot snapshot)
@@ -462,30 +523,44 @@ namespace Game.UnityUI
 
             _screen.EnableInClassList("state-won", snapshot.Phase == BattlePhase.Won);
             _screen.EnableInClassList("state-lost", snapshot.Phase == BattlePhase.Lost);
-            bool goalReached = snapshot.BenefitTarget > 0 && snapshot.Benefit >= snapshot.BenefitTarget;
-            _screen.EnableInClassList("goal-reached", goalReached);
-            _benefitFill.EnableInClassList("goal-reached", goalReached);
-
             UpdateInsightValue();
-            _benefitCaption.text = snapshot.Scenario.BenefitName;
-            _benefit.text = snapshot.Benefit.ToString();
+            _benefitCaption.text = $"收益 · {snapshot.Scenario.BenefitName}";
+            ShowBenefit(snapshot.Benefit, snapshot.BenefitTarget);
             _benefitTarget.text = $"/ {snapshot.BenefitTarget}";
-            float progress = snapshot.BenefitTarget > 0
-                ? Mathf.Clamp01((float)((double)snapshot.Benefit / snapshot.BenefitTarget))
-                : 0f;
-            _benefitFill.style.width = Length.Percent(progress * 100f);
 
-            _round.text = $"第 {snapshot.Turn} / {snapshot.TurnLimit} 回合";
+            ShowRound(snapshot.Turn, snapshot.TurnLimit);
+            if (_encounterRun != null)
+            {
+                int turnCost = _encounterRun.GetTurnHealthCost(snapshot.Turn);
+                _roundHealth.style.display = turnCost > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                string health = $"{snapshot.Scenario.HealthName} {_encounterRun.State.Funds}";
+                _roundHealth.text = snapshot.Phase == BattlePhase.Planning ? $"{health} · 结算 -{turnCost}" : health;
+            }
+        }
+
+        private void ShowRound(int currentTurn, int turnLimit)
+        {
+            _round.text = $"第 {currentTurn} / {turnLimit} 回合";
             _roundSteps.Clear();
-            for (int index = 0; index < snapshot.TurnLimit; index++)
+            for (int index = 0; index < turnLimit; index++)
             {
                 int turn = index + 1;
                 var step = new VisualElement { pickingMode = PickingMode.Ignore };
                 step.AddToClassList("round-step");
-                step.EnableInClassList("is-past", turn < snapshot.Turn);
-                step.EnableInClassList("is-current", turn == snapshot.Turn);
+                step.EnableInClassList("is-past", turn < currentTurn);
+                step.EnableInClassList("is-current", turn == currentTurn);
                 _roundSteps.Add(step);
             }
+        }
+
+        private void ShowBenefit(long benefit, long target)
+        {
+            _benefit.text = benefit.ToString();
+            float progress = target > 0 ? Mathf.Clamp01((float)((double)benefit / target)) : 0f;
+            _benefitFill.style.width = Length.Percent(progress * 100f);
+            bool reached = target > 0 && benefit >= target;
+            _screen.EnableInClassList("goal-reached", reached);
+            _benefitFill.EnableInClassList("goal-reached", reached);
         }
 
         private void UpdateInsightValue()
@@ -520,15 +595,11 @@ namespace Game.UnityUI
             _pileContents.Clear();
             for (int index = 0; index < orderedCards.Count; index++)
             {
-                var entry = new VisualElement();
-                entry.AddToClassList("pile-card-entry");
-                entry.Add(CreateViewLabel($"{index + 1:00}  {orderedCards[index].Name}", "pile-card-name"));
+                string position = $"{index + 1:00}";
                 if (index == 0)
-                {
-                    entry.Add(CreateViewLabel("下一张", "pile-card-count"));
-                }
+                    position += " · 下一张";
 
-                _pileContents.Add(entry);
+                _pileContents.Add(CreatePileCard(orderedCards[index], position));
             }
 
             UpdateInsightValue();
@@ -567,14 +638,50 @@ namespace Game.UnityUI
             {
                 foreach (var card in shuffled)
                 {
-                    var entry = new VisualElement();
-                    entry.AddToClassList("pile-card-entry");
-                    entry.Add(CreateViewLabel(card.Definition.Name, "pile-card-name"));
-                    entry.Add(CreateViewLabel($"× {card.Count}", "pile-card-count"));
-                    _pileContents.Add(entry);
+                    _pileContents.Add(CreatePileCard(card.Definition, $"× {card.Count}"));
                 }
             }
 
+            ShowPilePanel();
+        }
+
+        private VisualElement CreatePileCard(CardDefinition card, string caption = null)
+        {
+            var tile = CardFrame.CreateBrowseTile(card, _session.Snapshot.Scenario, caption: caption);
+            tile.AddToClassList("pile-card-entry");
+            return tile;
+        }
+
+        private void ShowBattleCardChoice(BattleSnapshot snapshot)
+        {
+            var choice = snapshot.PendingCardChoice;
+            _inspectDrawButton.style.display = DisplayStyle.None;
+            _pileTitle.text = "选择一张弃牌";
+            _closePileButton.text = "跳过";
+            _pileContents.Clear();
+            _pileContents.Add(CreateViewLabel($"「{choice.Trigger.Definition.Name}」· {BattleScreenText.MoveDestination(choice.Effect.Destination)}",
+                "pile-choice-context"));
+            foreach (var card in choice.Candidates)
+            {
+                var tile = CreatePileCard(card.Definition);
+                var select = new Button(() =>
+                {
+                    PlayButtonSound();
+                    Submit(new ChooseBattleCard(card.InstanceId), snapshot.Revision);
+                }) { name = $"discard-choice-{card.InstanceId}", text = "选择" };
+                select.AddToClassList("battle-button");
+                select.AddToClassList("close-pile-button");
+                select.AddToClassList("pile-choice-select");
+                tile.Add(select);
+                _pileContents.Add(tile);
+            }
+
+            ShowPilePanel();
+            _pileContents.Q<Button>()?.Focus();
+        }
+
+        private void ShowPilePanel()
+        {
             _battleShell.SetEnabled(false);
             _pileInspector.style.display = DisplayStyle.Flex;
             var inspector = _pileInspector;
@@ -589,11 +696,21 @@ namespace Game.UnityUI
             _closePileButton.Focus();
         }
 
+        private void DismissPile()
+        {
+            var snapshot = _session.Snapshot;
+            if (snapshot.PendingCardChoice != null)
+                Submit(new ChooseBattleCard(0), snapshot.Revision);
+            else
+                ClosePile();
+        }
+
         private void ClosePile()
         {
             _pileInspector.RemoveFromClassList("is-visible");
             _pileInspector.style.display = DisplayStyle.None;
             _pileContents.Clear();
+            _closePileButton.text = "关闭";
             _battleShell.SetEnabled(true);
         }
 
@@ -613,8 +730,11 @@ namespace Game.UnityUI
         private void RenderSettlement(BattleSnapshot snapshot)
         {
             _settlement.Clear();
-            var currentResults = snapshot.ImmediateResolutions.Count > 0
+            var turnResults = snapshot.StartOfTurnResolutions.Count == 0
                 ? snapshot.ImmediateResolutions
+                : snapshot.StartOfTurnResolutions.Concat(snapshot.ImmediateResolutions).ToArray();
+            var currentResults = turnResults.Count > 0
+                ? turnResults
                 : snapshot.LastResolutions;
             _settlementTotal.text = $"+{currentResults.Sum(result => result.BenefitGained)}";
             if (currentResults.Count > 0 &&
@@ -631,11 +751,12 @@ namespace Game.UnityUI
                 ? "结算记录"
                 : $"第 {snapshot.LastResolvedTurn} 回合结算";
 
-            if (snapshot.ImmediateResolutions.Count > 0)
+            if (turnResults.Count > 0)
             {
-                // 即时结算与上一轮记录分别显示，避免还在摆牌时丢失上一轮的信息。
-                _settlementHeading.text = $"第 {snapshot.Turn} 回合即时结算";
-                foreach (var result in snapshot.ImmediateResolutions)
+                // 当轮开局和馈赠的结算排在一起，上一轮的队列结算列在下方。
+                string heading = snapshot.StartOfTurnResolutions.Count == 0 ? "即时结算" : "开局与即时结算";
+                _settlementHeading.text = $"第 {snapshot.Turn} 回合{heading}";
+                foreach (var result in turnResults)
                 {
                     AddSettlementEntry(result);
                 }
@@ -654,7 +775,7 @@ namespace Game.UnityUI
 
             if (snapshot.LastResolutions.Count == 0)
             {
-                string message = snapshot.LastResolvedTurn == 0 ? "尚未结算" : "本回合未排入卡牌";
+                string message = snapshot.LastResolvedTurn == 0 ? "尚未结算" : "本回合没有卡牌结算";
                 _settlement.Add(CreateViewLabel(message, "settlement-empty"));
                 return;
             }
@@ -674,16 +795,49 @@ namespace Game.UnityUI
             var detail = new VisualElement();
             detail.AddToClassList("settlement-detail");
             detail.Add(CreateViewLabel(result.Card.Definition.Name, "settlement-card-name"));
-            string meta = BattleScreenText.Keywords(result.Card.Definition);
+            var details = new List<string>();
+            string keywords = BattleScreenText.Keywords(result.Card.Definition);
+            if (!string.IsNullOrEmpty(keywords))
+            {
+                details.Add(keywords);
+            }
             if (result.CardsDrawn > 0)
             {
-                string draw = $"抽 {result.CardsDrawn} 张";
-                meta = string.IsNullOrEmpty(meta) ? draw : $"{meta} · {draw}";
+                details.Add($"抽 {result.CardsDrawn} 张");
             }
-
-            if (!string.IsNullOrEmpty(meta))
+            int moved = result.EffectResolutions.Sum(effect => effect.CardsMoved);
+            int created = result.EffectResolutions.Sum(effect => effect.CardsCreated);
+            int scheduled = result.EffectResolutions.Sum(effect => effect.OperationsScheduled);
+            int pushed = result.EffectResolutions.Sum(effect => effect.CardsPushed);
+            int capacityDelta = result.EffectResolutions.Sum(effect => effect.QueueCapacityDelta);
+            int dequeued = result.EffectResolutions.Sum(effect => effect.CardsDequeued);
+            if (moved > 0)
             {
-                detail.Add(CreateViewLabel(meta, "settlement-meta"));
+                details.Add($"移 {moved} 张");
+            }
+            if (created > 0)
+            {
+                details.Add($"生成 {created} 张");
+            }
+            if (scheduled > 0)
+            {
+                details.Add($"下回合 {scheduled} 项");
+            }
+            if (pushed > 0)
+            {
+                details.Add($"压入 {pushed} 张");
+            }
+            if (capacityDelta != 0)
+            {
+                details.Add($"容量 {capacityDelta:+0;-0}");
+            }
+            if (dequeued > 0)
+            {
+                details.Add($"即时出队 {dequeued} 张");
+            }
+            if (details.Count > 0)
+            {
+                detail.Add(CreateViewLabel(string.Join(" · ", details), "settlement-meta"));
             }
 
             entry.Add(detail);
@@ -707,33 +861,26 @@ namespace Game.UnityUI
                 element.RegisterCallback<PointerDownEvent>(evt => BeginDrag(evt, card, sourceSlot));
             }
 
-            var definition = card.Definition;
-            if (definition.Keywords != CardKeyword.None || !string.IsNullOrEmpty(definition.DescriptionAddress))
-            {
-                element.RegisterCallback<PointerEnterEvent>(_ => ShowCardHelp(definition));
-                element.RegisterCallback<PointerLeaveEvent>(_ => RestoreFeedback());
-            }
+            element.RegisterCallback<PointerEnterEvent>(_ => ShowCardHelp(card.Definition, snapshot.Scenario.BenefitName));
+            element.RegisterCallback<PointerLeaveEvent>(_ => RestoreFeedback());
 
             return element;
         }
 
-        private void ShowCardHelp(CardDefinition definition)
+        private void ShowCardHelp(CardDefinition definition, string benefitName)
         {
-            if (_dragPointer != NoPointer)
+            if (_animatingTurn || _dragPointer != NoPointer)
             {
                 return;
             }
 
-            // 附加说明只在悬停时加载，卡面仍始终显示效果。
             string description = LoadCardResource(definition.DescriptionAddress, _descriptionByAddress)?.text.Trim();
             string keywords = BattleScreenText.Keywords(definition, detailed: true);
-            string help = string.IsNullOrEmpty(description) ? keywords
-                : string.IsNullOrEmpty(keywords) ? description : $"{keywords}；{description}";
-            if (!string.IsNullOrEmpty(help))
-            {
-                _feedback.text = help;
-                _feedback.RemoveFromClassList("is-error");
-            }
+            var details = new[] { $"「{definition.Name}」", keywords }
+                .Concat(definition.Effects.Select(effect => BattleScreenText.Effect(effect, benefitName)))
+                .Append(description);
+            _feedback.text = string.Join(" · ", details.Where(detail => !string.IsNullOrEmpty(detail)));
+            _feedback.RemoveFromClassList("is-error");
         }
 
         private static T LoadCardResource<T>(string address, Dictionary<string, T> resources) where T : UnityEngine.Object
@@ -758,55 +905,47 @@ namespace Game.UnityUI
             var element = new VisualElement { name = $"card-{card.InstanceId}" };
             element.AddToClassList("battle-card");
             element.AddToClassList(className);
+            CardFrame.AddTo(element, snapshot.Scenario.Id);
 
             var definition = card.Definition;
             bool emergency = definition.HasKeyword(CardKeyword.Emergency);
             element.EnableInClassList("keyword-gift", definition.HasKeyword(CardKeyword.Gift));
             element.EnableInClassList("keyword-exhaust", definition.HasKeyword(CardKeyword.Exhaust));
             element.EnableInClassList("keyword-emergency", emergency);
-            element.EnableInClassList("is-locked", emergency && snapshot.Turn < snapshot.TurnLimit);
+            element.EnableInClassList("is-locked", definition.HasKeyword(CardKeyword.Curse)
+                || emergency && snapshot.Turn < snapshot.TurnLimit);
 
-            var label = CreateViewLabel(definition.Name, "card-name");
-            var artwork = LoadCardResource(definition.ArtworkAddress, _artworkByAddress);
-            if (artwork)
+            element.Add(CardFrame.CreateIllustration(element, definition, "card-name", "card-artwork", out var title));
+            var body = new VisualElement { pickingMode = PickingMode.Ignore };
+            body.AddToClassList("card-copy");
+            body.AddToClassList("battle-card-body");
+            element.Add(body);
+
+            string tags = BattleScreenText.Keywords(definition);
+            if (definition.Rarity == CardRarity.Rare)
             {
-                var header = new VisualElement { pickingMode = PickingMode.Ignore };
-                header.AddToClassList("card-header");
-                var image = new Image
-                {
-                    name = "card-artwork",
-                    sprite = artwork,
-                    scaleMode = ScaleMode.ScaleToFit,
-                    pickingMode = PickingMode.Ignore
-                };
-                image.AddToClassList("card-artwork");
-                header.Add(label);
-                header.Add(image);
-                element.Add(header);
-            }
-            else
-            {
-                element.Add(label);
+                tags = string.IsNullOrEmpty(tags) ? "稀有" : $"稀有 · {tags}";
+                element.AddToClassList("rarity-rare");
             }
 
-            if (definition.Keywords != CardKeyword.None)
+            Label keywords = null;
+            if (!string.IsNullOrEmpty(tags))
             {
-                var keywords = CreateViewLabel(BattleScreenText.Keywords(definition), "card-keywords");
+                keywords = CreateViewLabel(tags, "card-keywords");
                 keywords.name = "card-keywords";
-                element.Add(keywords);
+                body.Add(keywords);
             }
 
-            foreach (var effect in definition.Effects)
-            {
-                element.Add(CreateViewLabel(BattleScreenText.Effect(effect, snapshot.Scenario.BenefitName), "card-effect"));
-            }
+            var description = CardFrame.CreateDescription(definition, snapshot.Scenario.BenefitName, "card-effect");
+            body.Add(description);
+            CardFrame.ScaleTypography(element, title, keywords, description, 0.102f);
 
             return element;
         }
 
         private void BeginDrag(PointerDownEvent evt, CardInstance card, int sourceSlot)
         {
-            if (evt.button != 0 || _dragPointer != NoPointer || !_battleShell.enabledInHierarchy)
+            if (evt.button != 0 || _animatingTurn || _dragPointer != NoPointer || !_battleShell.enabledInHierarchy)
             {
                 return;
             }
@@ -838,6 +977,7 @@ namespace Game.UnityUI
                 _dragGhost.name = "drag-ghost";
                 _dragGhost.pickingMode = PickingMode.Ignore;
                 _dragLayer.Add(_dragGhost);
+                _audio?.PlaySound(GameSoundCue.PickUpCard);
             }
 
             if (_dragGhost != null)
@@ -903,7 +1043,7 @@ namespace Game.UnityUI
 
         private int SlotUnder(Vector2 position)
         {
-            for (int index = 0; index < _slots.Length; index++)
+            for (int index = 0; index < _slots.Count; index++)
             {
                 if (_slots[index].worldBound.Contains(position))
                 {

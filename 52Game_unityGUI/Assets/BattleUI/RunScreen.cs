@@ -14,33 +14,57 @@ namespace Game.UnityUI
 {
     /// <summary>显示路线和牌组，在同一局的地图、战斗和独立房间界面之间切换。</summary>
     [DisallowMultipleComponent]
-    public sealed class RunScreen : MonoBehaviour
+    public sealed partial class RunScreen : MonoBehaviour
     {
+        private const string GameTitle = "站在十字路口的人";
         private const string RoomScenePath = "Assets/Scenes/RoomEvent.unity";
+        private const string FullscreenPreference = "52Game.Fullscreen";
         private const long EnterAnimationDelay = 20;
         private const long DeckCloseDuration = 130;
-        private const float FloorSpacing = 65f;
+        private const float FloorSpacing = 96f;
         private const float BoardInset = 38f;
         private const float FirstLanePercent = 18f;
         private const float LaneSpacingPercent = 16.5f;
+        private const double MusicStyleCooldownSeconds = 3d;
+
+        private enum MenuPage
+        {
+            Main,
+            Scenario,
+            Settings,
+            DiscardSave
+        }
 
         [SerializeField] private Texture2D battleBackground = null;
 
         private VisualElement _root;
         private PanelSettings _ownedPanel;
         private UiTypography _typography;
+        private GameAudio _audio;
+        private Texture2D _menuArtwork;
         private RunSession _run;
+        private RoomChoiceResult _defeatReceipt;
         private VisualElement _mapShell;
         private VisualElement _deckOverlay;
+        private VisualElement _battleIntro;
         private Scene _roomScene;
         private AsyncOperation _roomOperation;
         private GameObject _battleObject;
-        private int _scenarioIndex;
+        private ScenarioDefinition _selectedScenario = ScenarioCatalog.All[0];
+        private MenuPage _menuPage;
+        private bool _unreadableSave;
         private string _saveNotice;
         private string _roomNotice;
+        private double _musicStyleAvailableAt;
 
         private void OnEnable()
         {
+            _audio = GetComponent<GameAudio>();
+            _menuArtwork = Resources.Load<Texture2D>("MenuArt/Crossroads");
+            if (PlayerPrefs.HasKey(FullscreenPreference))
+            {
+                Screen.fullScreen = PlayerPrefs.GetInt(FullscreenPreference) != 0;
+            }
             var document = GetComponent<UIDocument>() ?? gameObject.AddComponent<UIDocument>();
             if (document.panelSettings == null)
             {
@@ -96,6 +120,7 @@ namespace Game.UnityUI
             _root = null;
             _mapShell = null;
             _deckOverlay = null;
+            _battleIntro = null;
             // 加载中的场景无法取消。完成回调发现地图已经销毁时会负责卸载。
             if (_roomOperation == null && _roomScene.IsValid())
             {
@@ -111,12 +136,25 @@ namespace Game.UnityUI
             }
         }
 
-        private static string SavePath => Path.Combine(Application.persistentDataPath, "52GameRun.save");
+        private static string SavePath
+        {
+            get
+            {
+                string directory = Application.persistentDataPath;
+                // 正式 Windows 版更名后继续使用此前版本的存档目录。
+                if (Application.productName == GameTitle && Application.companyName == "DefaultCompany"
+                    && (Application.platform is RuntimePlatform.WindowsPlayer or RuntimePlatform.WindowsEditor))
+                {
+                    directory = Path.Combine(Path.GetDirectoryName(directory), "52Game_unityGUI");
+                }
+                return Path.Combine(directory, "52GameRun.save");
+            }
+        }
 
         private void StartGame()
         {
-            var scenario = BattleDemoContent.Scenarios[_scenarioIndex];
-            SetRun(new RunSession(RunDemoContent.CreateRun(scenario), RunRandom.FromSystemTime()));
+            _menuPage = MenuPage.Main;
+            SetRun(new RunSession(_selectedScenario.Run, RunRandom.FromSystemTime()));
             _saveNotice = null;
             _roomNotice = null;
             Render(animate: true);
@@ -132,25 +170,33 @@ namespace Game.UnityUI
                     save = RunSaveFile.Read(stream);
                 }
 
-                var scenarios = BattleDemoContent.Scenarios;
-                int index = 0;
-                while (index < scenarios.Count && scenarios[index].Id != save.ScenarioId)
+                if (!ScenarioCatalog.TryGet(save.ScenarioId, out var scenario))
                 {
-                    index++;
-                }
-
-                if (index == scenarios.Count)
-                {
+                    _unreadableSave = true;
                     _saveNotice = "无法读取存档，剧本不存在。";
                     Render();
                     return;
                 }
 
-                var run = RunSession.Restore(RunDemoContent.CreateRun(scenarios[index]), save);
-                _scenarioIndex = index;
+                var definition = scenario.FindRun(save.ContentRevision);
+                if (definition == null)
+                {
+                    _unreadableSave = true;
+                    _saveNotice = "无法读取存档，剧本版本不存在。";
+                    Render();
+                    return;
+                }
+
+                var run = RunSession.Restore(definition, save);
+                _menuPage = MenuPage.Main;
+                _selectedScenario = scenario;
                 SetRun(run);
                 _saveNotice = null;
                 _roomNotice = null;
+                if (run.Phase == RunPhase.Lost && run.PhaseRetryCheckpoint == null)
+                {
+                    DeleteFailedSave();
+                }
                 Render(animate: true);
                 OpenCurrentRoom();
             }
@@ -158,6 +204,7 @@ namespace Game.UnityUI
                 || exception is InvalidDataException || exception is ArgumentException
                 || exception is InvalidOperationException)
             {
+                _unreadableSave = exception is InvalidDataException or ArgumentException or InvalidOperationException;
                 _saveNotice = "无法读取存档，请检查文件权限或存档版本。";
                 Debug.LogWarning(exception.Message, this);
                 Render();
@@ -166,6 +213,10 @@ namespace Game.UnityUI
 
         private void SetRun(RunSession run)
         {
+            if (!ReferenceEquals(_run, run))
+            {
+                _defeatReceipt = null;
+            }
             if (_run != null)
             {
                 _run.CheckpointCreated -= SaveCheckpoint;
@@ -180,6 +231,17 @@ namespace Game.UnityUI
 
         private void SaveCheckpoint(RunSaveData save)
         {
+            // 失败时在展示结局前写入区域起点，或清除无法重试的存档。
+            if (_run?.Phase == RunPhase.Lost)
+            {
+                save = _run.PhaseRetryCheckpoint;
+                if (save == null)
+                {
+                    DeleteFailedSave();
+                    return;
+                }
+            }
+
             try
             {
                 string path = SavePath;
@@ -201,6 +263,7 @@ namespace Game.UnityUI
                 }
 
                 _saveNotice = null;
+                _unreadableSave = false;
             }
             catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException
                 || exception is NotSupportedException || exception is ArgumentException)
@@ -210,25 +273,111 @@ namespace Game.UnityUI
             }
         }
 
+        private void DeleteFailedSave()
+        {
+            if (!TryDeleteSave())
+            {
+                _unreadableSave = true;
+                _saveNotice = "无法删除失败存档，请检查文件权限。";
+            }
+        }
+
+        private bool TryDeleteSave()
+        {
+            try
+            {
+                File.Delete(SavePath);
+                File.Delete(SavePath + ".tmp");
+                _saveNotice = null;
+                _unreadableSave = false;
+                return true;
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
+            {
+                Debug.LogWarning(exception.Message, this);
+                return false;
+            }
+        }
+
         private void Render(bool animate = false)
         {
+            var cue = _run?.Phase switch
+            {
+                null => GameMusicCue.Menu,
+                RunPhase.Won or RunPhase.Lost => GameMusicCue.Ending,
+                _ => GameMusicCue.Map
+            };
+            _audio?.PlayMusic(cue, _run?.Scenario.Id);
             _root.Clear();
+            _root.EnableInClassList("run-title-screen", _run == null);
+            _root.EnableInClassList("has-menu-art", _run == null && _menuArtwork != null);
+            if (_run == null)
+            {
+                if (_menuArtwork)
+                {
+                    var backdrop = new Image
+                    {
+                        name = "run-menu-backdrop",
+                        image = _menuArtwork,
+                        scaleMode = ScaleMode.ScaleAndCrop,
+                        pickingMode = PickingMode.Ignore
+                    };
+                    backdrop.AddToClassList("run-menu-backdrop");
+                    _root.Add(backdrop);
+                }
+                else
+                {
+                    _root.Add(UiArt.MenuEmblem());
+                }
+                UiArt.AddFrame(_root, 18f, bright: !_menuArtwork);
+            }
             _deckOverlay = null;
             _mapShell = Element("run-shell");
             _root.Add(_mapShell);
 
-            var header = Element("run-header");
-            _mapShell.Add(header);
+            if (_run != null)
+            {
+                var total = Element("run-goal-strip");
+                total.Add(Label($"累计{_run.Scenario.BenefitName}", "run-goal-caption"));
+                var value = Label(TotalBenefitProgress(), "run-goal-value", "run-total-benefit");
+                _typography.ApplyHudNumber(value);
+                total.Add(value);
+                total.EnableInClassList("run-goal-reached", _run.TotalBenefitTarget > 0 && _run.ReachedTotalBenefitTarget);
+                _mapShell.Add(total);
+            }
+
             if (_run == null)
             {
-                header.Add(Label("52Game", "run-title"));
                 RenderMenu(_mapShell);
             }
             else
             {
+                var header = Element("run-header");
+                _mapShell.Add(header);
                 RenderMapHeader(header);
                 RenderMap(_mapShell);
-                RenderMapStatus(_mapShell);
+                if (_run.Scenario.Id == "ecology" && (_run.Phase is RunPhase.Won or RunPhase.Lost))
+                {
+                    RenderEcologyEnding();
+                }
+                else if (_run.Scenario.Id == "technology" && _run.HasGradedEnding
+                    && (_run.Phase is RunPhase.Won or RunPhase.Lost))
+                {
+                    var ending = TechnologyEnding.ForRun(_run);
+                    bool lost = _run.Phase == RunPhase.Lost;
+                    string art = lost ? "defeat" : _run.EndingGrade.ToString().ToLowerInvariant();
+                    RenderTextEnding(ending.Title, ending.Narrative, lost, Resources.Load<Texture2D>($"EndingArt/Technology/{art}"));
+                }
+                else if (_run.Phase == RunPhase.Lost)
+                {
+                    var scenario = _run.Scenario;
+                    RenderTextEnding(scenario.Text.DefeatTitle,
+                        scenario.Text.DefeatDescription ?? $"{scenario.HealthName}已归零，本次行动到此结束。", lost: true);
+                }
+                else
+                {
+                    RenderMapStatus(_mapShell);
+                }
             }
 
             if (animate)
@@ -244,21 +393,24 @@ namespace Game.UnityUI
             identity.Add(Button("退出", "run-button run-back", "run-exit", ReturnToMenu));
 
             var title = Element("run-header-title");
-            title.Add(Label("挑战路线", "run-title"));
+            title.Add(Label(_run.Scenario.Text.RouteTitle, "run-title"));
             var current = _run.State.CurrentRoom;
             string floor = current == null ? "入口" : $"第 {current.Floor:00} 层";
-            title.Add(Label($"{_run.Scenario.Name} · {floor}", "run-route-context", "run-current-room"));
+            title.Add(Label(floor, "run-route-context", "run-current-room"));
             identity.Add(title);
 
             var actions = Element("run-header-side run-header-actions");
             header.Add(actions);
             var hud = Element("run-hud");
             actions.Add(hud);
-            hud.Add(CreateHudReadout("资金", _run.State.Funds, "run-funds"));
+            hud.Add(CreateHudReadout(_run.Scenario.HealthName, _run.State.Funds, "run-funds"));
             hud.Add(CreateHudReadout("Insight", _run.State.Insight, "run-insight"));
             int cardCount = _run.State.Deck?.Cards.Count ?? 0;
             var deck = Button($"牌组 {cardCount}", "run-button run-deck-button", "run-open-deck", OpenDeck);
             actions.Add(deck);
+            int bonusCount = _run.Facilities.Select(bonus => bonus.Id).Distinct(StringComparer.Ordinal).Count();
+            actions.Add(Button($"{_run.Scenario.BonusName} {bonusCount}", "run-button run-deck-button",
+                "run-open-bonuses", OpenBonuses));
         }
 
         private void RenderMapStatus(VisualElement shell)
@@ -275,21 +427,215 @@ namespace Game.UnityUI
                 actions.Add(Button("重试进入", "run-button", "run-retry-room", OpenCurrentRoom));
                 shell.Add(actions);
             }
-            else if (_run.Phase == RunPhase.Won || _run.Phase == RunPhase.Lost)
+            else if (_run.Phase == RunPhase.Won)
             {
                 var end = Element("run-status");
-                string result = _run.Phase == RunPhase.Won ? "路线通关" : "资金已用尽";
-                end.Add(Label(result, "run-heading", "run-result"));
-                end.Add(Button("再玩一局", "run-button run-primary", "run-restart", StartGame));
+                var summary = Element("run-ending-summary");
+                var story = _run.Scenario.Text;
+                bool reachedGoal = _run.ReachedTotalBenefitTarget;
+                string title = reachedGoal ? story.VictoryTitle : "阶段性结局";
+                summary.Add(Label(title, "run-heading", "run-result"));
+                string outcome = reachedGoal ? "总收益达标" : "总收益未达标";
+                string score = $"最终累计{_run.Scenario.BenefitName} {TotalBenefitProgress()}";
+                summary.Add(Label(_run.TotalBenefitTarget > 0 ? $"{score} · {outcome}" : score, "run-route-context"));
+                string narrative = reachedGoal ? story.VictoryDescription : story.PartialVictoryDescription;
+                if (!string.IsNullOrEmpty(narrative))
+                {
+                    summary.Add(CreateEndingScroll(narrative));
+                }
+                end.Add(summary);
+                end.Add(Button("再玩一局", "run-button run-primary", "run-restart", OpenNewGame));
                 shell.Add(end);
+            }
+        }
+
+        private string TotalBenefitProgress() => _run.TotalBenefitTarget > 0
+            ? $"{_run.State.TotalBenefit} / {_run.TotalBenefitTarget}"
+            : _run.State.TotalBenefit.ToString(CultureInfo.InvariantCulture);
+
+        private ScrollView CreateEndingScroll(string narrative)
+        {
+            var scroll = new ScrollView(ScrollViewMode.Vertical)
+            {
+                name = "run-ending-scroll",
+                horizontalScrollerVisibility = ScrollerVisibility.Hidden,
+                verticalScrollerVisibility = ScrollerVisibility.Auto
+            };
+            scroll.AddToClassList("run-ending-scroll");
+            scroll.Add(Label(narrative, "run-battle-intro-copy", "run-ending-copy"));
+            return scroll;
+        }
+
+        private void RenderTextEnding(string title, string narrative, bool lost, Texture2D artwork = null)
+        {
+            _mapShell.SetEnabled(false);
+            var overlay = lost
+                ? Element("run-battle-intro run-defeat-overlay", "run-defeat-overlay")
+                : Element("run-battle-intro", "run-ending-overlay");
+            _root.Add(overlay);
+            var panel = Element(lost ? "run-battle-intro-content run-text-ending-panel run-defeat-panel"
+                : "run-battle-intro-content run-text-ending-panel", "run-ending-panel");
+            overlay.Add(panel);
+            var content = panel;
+            if (artwork)
+            {
+                overlay.AddToClassList("run-technology-ending");
+                overlay.RegisterCallback<GeometryChangedEvent>(evt =>
+                    overlay.EnableInClassList("is-narrow", evt.newRect.width < 820f
+                        || evt.newRect.width < evt.newRect.height * 1.12f));
+                var illustration = Element("run-technology-ending-illustration");
+                panel.Add(illustration);
+                var art = new Image
+                {
+                    name = "run-ending-art",
+                    image = artwork,
+                    scaleMode = ScaleMode.ScaleAndCrop,
+                    pickingMode = PickingMode.Ignore
+                };
+                art.AddToClassList("run-technology-ending-image");
+                illustration.Add(art);
+                UiArt.AddFrame(illustration, 6f, bright: _run.EndingGrade == RunEndingGrade.S);
+                content = Element("run-technology-ending-copy");
+                panel.Add(content);
+            }
+
+            content.Add(Label(lost ? "失败结局" : $"{_run.EndingGrade} 级结局", "run-battle-intro-subtitle", "run-ending-grade"));
+            content.Add(Label(title, "run-battle-intro-title", "run-result"));
+            content.Add(Label($"最终累计{_run.Scenario.BenefitName} {TotalBenefitProgress()}", "run-battle-intro-copy"));
+            var copy = CreateEndingScroll(narrative);
+            content.Add(copy);
+            if (lost)
+                AddDefeatReceipt(copy, "run-battle-intro-copy");
+            if (_saveNotice != null)
+            {
+                content.Add(Label(_saveNotice, "run-save-notice"));
+            }
+
+            bool canRetry = _run.PhaseRetryCheckpoint != null;
+            var menu = Button("返回主菜单", canRetry || !lost ? "run-button run-battle-intro-enter"
+                : "run-button run-primary run-battle-intro-enter", lost ? "run-defeat-close" : "run-ending-menu", ReturnToMenu);
+            var primary = menu;
+            if (canRetry || !lost)
+            {
+                var actions = Element("run-text-ending-actions", "run-ending-actions");
+                primary = canRetry
+                    ? Button("重试本区域", "run-button run-primary run-battle-intro-enter", "run-retry-phase", RetryCurrentPhase)
+                    : Button("再玩一局", "run-button run-primary run-battle-intro-enter", "run-restart", OpenNewGame);
+                actions.Add(primary);
+                actions.Add(menu);
+                content.Add(actions);
+            }
+            else
+            {
+                content.Add(menu);
+            }
+            AnimateIn(panel);
+            overlay.schedule.Execute(() => primary.Focus()).StartingIn(EnterAnimationDelay);
+        }
+
+        private void RetryCurrentPhase()
+        {
+            if (_run.RetryCurrentPhase() is not RunSession retry)
+            {
+                return;
+            }
+
+            SetRun(retry);
+            _roomNotice = null;
+            SaveCheckpoint(retry.Checkpoint);
+            Render(animate: true);
+            OpenCurrentRoom();
+        }
+
+        private void AddDefeatReceipt(ScrollView copy, string textClass)
+        {
+            var receipt = _defeatReceipt;
+            if (receipt != null)
+            {
+                copy.Add(Label(receipt.Title, textClass));
+                if (!string.IsNullOrEmpty(receipt.Outcome))
+                {
+                    copy.Add(Label(receipt.Outcome, textClass));
+                }
+                if (receipt.FundsDelta != 0)
+                {
+                    copy.Add(Label($"{_run.Scenario.HealthName} {receipt.FundsDelta:+#;-#} · 现有 0", textClass));
+                }
+                if (receipt.Card != null)
+                {
+                    copy.Add(Label($"获得卡牌 · {receipt.Card.Name}", textClass));
+                }
+                if (receipt.Facility != null)
+                {
+                    copy.Add(Label($"获得{_run.Scenario.BonusName} · {receipt.Facility.Name}", textClass));
+                }
+                if (receipt.InsightGain > 0)
+                {
+                    copy.Add(Label($"Insight +{receipt.InsightGain}", textClass));
+                }
             }
         }
 
         private void OpenDeck()
         {
-            if (_deckOverlay != null || _root == null)
+            int total = _run.State.Deck?.Cards.Count ?? 0;
+            var scroll = OpenDetails($"当前牌组 · {total} 张", "run-open-deck");
+            if (scroll == null)
             {
                 return;
+            }
+
+            if (total == 0)
+            {
+                scroll.Add(Label("当前牌组为空。", "run-deck-info"));
+                return;
+            }
+
+            // 只读局外牌组，不使用任何抽牌堆实例或洗牌顺序。
+            scroll.parent.AddToClassList("run-card-drawer");
+            var grid = Element("card-browse-grid");
+            scroll.Add(grid);
+            var groups = _run.State.Deck.Cards.GroupBy(card => card.Definition.Id, StringComparer.Ordinal)
+                .OrderBy(group => group.First().Definition.Name, StringComparer.CurrentCulture);
+            foreach (var group in groups)
+            {
+                grid.Add(CardFrame.CreateBrowseTile(group.First().Definition, _run.Scenario,
+                    caption: $"× {group.Count()}"));
+            }
+        }
+
+        private void OpenBonuses()
+        {
+            var bonuses = _run.Facilities.GroupBy(bonus => bonus.Id, StringComparer.Ordinal).ToArray();
+            var scroll = OpenDetails($"本局{_run.Scenario.BonusName} · {bonuses.Length} 项", "run-open-bonuses");
+            if (scroll == null)
+            {
+                return;
+            }
+
+            if (bonuses.Length == 0)
+            {
+                scroll.Add(Label($"当前还没有{_run.Scenario.BonusName}。", "run-deck-info"));
+                return;
+            }
+
+            foreach (var group in bonuses)
+            {
+                var bonus = group.First();
+                int level = group.Count();
+                var entry = Element("run-deck-card", $"run-bonus-{bonus.Id}");
+                string name = _run.UpgradesRepeatedBonuses ? $"{bonus.Name} · {level} 级" : bonus.Name;
+                entry.Add(Label(name, "run-deck-name"));
+                entry.Add(Label(BattleScreenText.Bonus(bonus, _run.Scenario, level), "run-deck-effect"));
+                scroll.Add(entry);
+            }
+        }
+
+        private ScrollView OpenDetails(string title, string openerName)
+        {
+            if (_deckOverlay != null || _root == null)
+            {
+                return null;
             }
 
             var overlay = Element("run-deck-overlay", "run-deck-overlay");
@@ -301,17 +647,16 @@ namespace Game.UnityUI
             overlay.Add(drawer);
             var header = Element("run-deck-header");
             drawer.Add(header);
-            int total = _run.State.Deck?.Cards.Count ?? 0;
-            header.Add(Label($"当前牌组 · {total} 张", "run-deck-title"));
+            header.Add(Label(title, "run-deck-title"));
 
             var dismiss = Button("关闭", "run-button run-deck-close", "run-close-deck",
-                () => CloseDeck(overlay, drawer));
+                () => CloseDeck(overlay, drawer, openerName));
             header.Add(dismiss);
             overlay.RegisterCallback<ClickEvent>(evt =>
             {
                 if (ReferenceEquals(evt.target, overlay))
                 {
-                    CloseDeck(overlay, drawer);
+                    CloseDeck(overlay, drawer, openerName);
                 }
             });
             overlay.RegisterCallback<KeyDownEvent>(evt =>
@@ -319,60 +664,20 @@ namespace Game.UnityUI
                 if (evt.keyCode == KeyCode.Escape)
                 {
                     evt.StopPropagation();
-                    CloseDeck(overlay, drawer);
+                    CloseDeck(overlay, drawer, openerName);
                 }
             });
-
-            if (_run.Facilities.Count > 0)
-            {
-                string facilities = string.Join("、", _run.Facilities.Select(item => item.Name));
-                drawer.Add(Label($"{_run.Scenario.FacilityName} · {facilities}", "run-deck-info"));
-            }
 
             var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "run-deck-scroll" };
             scroll.AddToClassList("run-deck-scroll");
             scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             drawer.Add(scroll);
-            if (total == 0)
-            {
-                scroll.Add(Label("当前牌组为空。", "run-deck-info"));
-            }
-            else
-            {
-                // 只读局外牌组，不使用任何抽牌堆实例或洗牌顺序。
-                var groups = _run.State.Deck.Cards.GroupBy(card => card.Definition.Id, StringComparer.Ordinal)
-                    .OrderBy(group => group.First().Definition.Name, StringComparer.CurrentCulture);
-                foreach (var group in groups)
-                {
-                    AddDeckCard(scroll, group.First().Definition, group.Count());
-                }
-            }
-
             AnimateIn(drawer);
             dismiss.Focus();
+            return scroll;
         }
 
-        private void AddDeckCard(VisualElement container, CardDefinition card, int copies)
-        {
-            var entry = Element("run-deck-card");
-            container.Add(entry);
-            var header = Element("run-deck-row");
-            entry.Add(header);
-            header.Add(Label(card.Name, "run-deck-name"));
-            header.Add(Label($"× {copies}", "run-deck-count"));
-            string keywords = BattleScreenText.Keywords(card, detailed: true);
-            if (!string.IsNullOrEmpty(keywords))
-            {
-                entry.Add(Label(keywords, "run-deck-keywords"));
-            }
-
-            foreach (var effect in card.Effects)
-            {
-                entry.Add(Label(BattleScreenText.Effect(effect, _run.Scenario.BenefitName), "run-deck-effect"));
-            }
-        }
-
-        private void CloseDeck(VisualElement overlay, VisualElement drawer)
+        private void CloseDeck(VisualElement overlay, VisualElement drawer, string openerName)
         {
             if (_deckOverlay != overlay || drawer.ClassListContains("run-leaving"))
             {
@@ -386,7 +691,7 @@ namespace Game.UnityUI
                 overlay.RemoveFromHierarchy();
                 _deckOverlay = null;
                 _mapShell.SetEnabled(true);
-                _mapShell.Q<Button>("run-open-deck")?.Focus();
+                _mapShell.Q<Button>(openerName)?.Focus();
             }).StartingIn(DeckCloseDuration);
         }
 
@@ -411,35 +716,260 @@ namespace Game.UnityUI
         {
             var menuArea = Element("run-menu-area");
             shell.Add(menuArea);
+            var title = Label(GameTitle, "run-front-title", "run-front-title");
+            title.EnableInClassList("is-compact-title", _menuPage != MenuPage.Main);
+            menuArea.Add(title);
             var menu = Element("run-panel run-menu");
             menuArea.Add(menu);
-            menu.Add(Label("选择剧本", "run-heading"));
-
-            var scenarios = Element("run-scenarios");
-            menu.Add(scenarios);
-            for (int index = 0; index < BattleDemoContent.Scenarios.Count; index++)
+            switch (_menuPage)
             {
-                int selectedIndex = index;
-                var scenario = BattleDemoContent.Scenarios[index];
-                var button = Button(scenario.Name, "run-button run-scenario", $"scenario-{scenario.Id}", () =>
-                {
-                    _scenarioIndex = selectedIndex;
-                    Render();
-                });
-                button.EnableInClassList("selected", index == _scenarioIndex);
-                scenarios.Add(button);
+                case MenuPage.Scenario:
+                    RenderScenarioMenu(menu);
+                    break;
+                case MenuPage.Settings:
+                    RenderSettings(menu);
+                    break;
+                case MenuPage.DiscardSave:
+                    RenderDiscardSave(menu);
+                    break;
+                default:
+                    menuArea.AddToClassList("run-main-menu-area");
+                    menu.AddToClassList("run-main-menu");
+                    RenderMainMenu(menu);
+                    break;
             }
+            UiArt.AddFrame(menu, 4f, bright: _menuPage == MenuPage.Main);
+        }
 
-            menu.Add(Button("开始游戏", "run-button run-primary", "start-game", StartGame));
-            bool saved = File.Exists(SavePath);
-            var continueButton = Button(saved ? "继续游戏" : "暂无存档", "run-button run-secondary run-continue",
-                "continue-game", ContinueGame);
-            continueButton.SetEnabled(saved);
-            menu.Add(continueButton);
+        private void RenderMainMenu(VisualElement menu)
+        {
+            bool hasSave = File.Exists(SavePath);
+            if (hasSave && !_unreadableSave)
+            {
+                menu.Add(Button("继续游戏", "run-button run-primary run-menu-action", "continue-game", ContinueGame));
+            }
+            else
+            {
+                menu.Add(Button("新游戏", "run-button run-primary run-menu-action", "new-game", OpenNewGame));
+            }
+            if (hasSave)
+            {
+                menu.Add(Button("放弃存档", "run-button run-menu-action", "discard-save",
+                    () => ShowMenuPage(MenuPage.DiscardSave)));
+            }
+            menu.Add(Button("卡牌图鉴", "run-button run-menu-action", "open-card-catalog", OpenCardCatalog));
+#if UNITY_EDITOR || GAME52_TEST_LEVEL
+            if (BattleScreen.CanOpenTestLevel())
+                menu.Add(Button("测试关卡", "run-button run-menu-action", "open-test-level", BattleScreen.OpenTestLevel));
+#endif
+            menu.Add(Button("设置", "run-button run-menu-action", "game-settings", () => ShowMenuPage(MenuPage.Settings)));
+            menu.Add(Button("退出", "run-button run-menu-action", "quit-game", QuitGame));
+            AddMusicStyleSlider(menu);
             if (_saveNotice != null)
             {
                 menu.Add(Label(_saveNotice, "run-save-notice", "run-save-notice"));
             }
+        }
+
+        private void AddMusicStyleSlider(VisualElement menu)
+        {
+            var style = Element("run-music-style");
+            style.Add(Label("音乐风格", "run-music-style-title"));
+            var row = Element("run-music-style-row");
+            var rail = Element("run-music-style-rail");
+            rail.pickingMode = PickingMode.Ignore;
+            var thumb = Element("run-music-style-thumb");
+            thumb.pickingMode = PickingMode.Ignore;
+            rail.Add(thumb);
+            row.Add(rail);
+            var hard = Label("Hard Style", "run-music-style-option");
+            var soft = Label("Soft Style", "run-music-style-option run-music-style-option-soft");
+            hard.pickingMode = soft.pickingMode = PickingMode.Ignore;
+            var slider = new SliderInt((int)GameMusicStyle.Hard, (int)GameMusicStyle.Soft)
+            {
+                name = "music-style-slider",
+                tooltip = "拖动金色滑块切换配乐风格"
+            };
+            slider.AddToClassList("run-music-style-slider");
+            slider.SetValueWithoutNotify((int)GameAudio.MusicStyle);
+            UpdateLabels(GameAudio.MusicStyle);
+            slider.RegisterCallback<FocusInEvent>(_ => row.AddToClassList("is-focused"));
+            slider.RegisterCallback<FocusOutEvent>(_ => row.RemoveFromClassList("is-focused"));
+            slider.RegisterValueChangedCallback(change =>
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now < _musicStyleAvailableAt)
+                {
+                    slider.SetValueWithoutNotify((int)GameAudio.MusicStyle);
+                    return;
+                }
+
+                _musicStyleAvailableAt = now + MusicStyleCooldownSeconds;
+                var selected = (GameMusicStyle)change.newValue;
+                GameAudio.MusicStyle = selected;
+                UpdateLabels(selected);
+                _audio?.PlayMusic(GameMusicCue.Menu);
+                UpdateCooldown();
+            });
+            row.Add(hard);
+            row.Add(soft);
+            row.Add(slider);
+            style.Add(row);
+            menu.Add(style);
+            UpdateCooldown();
+
+            void UpdateLabels(GameMusicStyle selected)
+            {
+                bool softSelected = selected == GameMusicStyle.Soft;
+                row.EnableInClassList("is-soft", softSelected);
+                hard.EnableInClassList("is-selected", !softSelected);
+                soft.EnableInClassList("is-selected", softSelected);
+            }
+
+            void UpdateCooldown()
+            {
+                double remaining = _musicStyleAvailableAt - Time.realtimeSinceStartupAsDouble;
+                slider.SetEnabled(remaining <= 0d);
+                row.EnableInClassList("is-cooling-down", remaining > 0d);
+                if (remaining > 0d)
+                    slider.schedule.Execute(UpdateCooldown).StartingIn((long)Math.Ceiling(remaining * 1000d));
+            }
+        }
+
+        private void RenderDiscardSave(VisualElement menu)
+        {
+            menu.Add(Label("放弃存档", "run-heading"));
+            menu.Add(Label("确认后会永久删除当前进度。", "run-save-confirm-copy"));
+            var cancel = Button("取消", "run-button run-menu-action", "cancel-discard-save",
+                () => ShowMenuPage(MenuPage.Main));
+            menu.Add(cancel);
+            menu.Add(Button("确认放弃", "run-button run-menu-action run-danger", "confirm-discard-save", DiscardSave));
+            cancel.Focus();
+        }
+
+        private void DiscardSave()
+        {
+            if (!TryDeleteSave())
+            {
+                _saveNotice = "无法放弃存档，请检查文件权限。";
+            }
+            ShowMenuPage(MenuPage.Main);
+        }
+
+        private void RenderScenarioMenu(VisualElement menu)
+        {
+            menu.Add(Label("选择剧本", "run-heading"));
+
+            var scenarios = Element("run-scenarios");
+            menu.Add(scenarios);
+            foreach (var scenario in ScenarioCatalog.All)
+            {
+                var button = Button(scenario.Terms.Name, "run-button run-scenario", $"scenario-{scenario.Id}", () =>
+                {
+                    _selectedScenario = scenario;
+                    Render();
+                });
+                button.EnableInClassList("selected", scenario == _selectedScenario);
+                scenarios.Add(button);
+            }
+
+            menu.Add(Label(_selectedScenario.Terms.Text.Briefing, "run-scenario-briefing", "run-scenario-briefing"));
+
+            menu.Add(Button("开始游戏", "run-button run-primary", "start-game", StartGame));
+            menu.Add(Button("返回", "run-button run-secondary", "scenario-menu-back", () => ShowMenuPage(MenuPage.Main)));
+        }
+
+        private void RenderSettings(VisualElement menu)
+        {
+            menu.Add(Label("设置", "run-heading"));
+            AddVolumeControl(menu, "BGM 音量", "settings-music", GameAudio.MusicVolumePreference,
+                _audio?.MusicVolume ?? 0.7f, value =>
+                {
+                    if (_audio != null)
+                    {
+                        _audio.MusicVolume = value;
+                    }
+                });
+            AddVolumeControl(menu, "音效音量", "settings-sound", GameAudio.SoundVolumePreference,
+                _audio?.SoundVolume ?? 1f, value =>
+                {
+                    if (_audio != null)
+                    {
+                        _audio.SoundVolume = value;
+                    }
+                });
+
+            var storySpeed = new SliderInt("剧情速度（字/秒）", 0, StoryPlayback.MaximumSpeed)
+            {
+                name = "settings-story-speed",
+                showInputField = true,
+                tooltip = "设为 0 可立即显示全文。",
+                value = Mathf.Clamp(PlayerPrefs.GetInt(StoryPlayback.SpeedPreference, StoryPlayback.DefaultSpeed),
+                    0, StoryPlayback.MaximumSpeed)
+            };
+            storySpeed.AddToClassList("run-settings-control");
+            storySpeed.RegisterValueChangedCallback(change => PlayerPrefs.SetInt(StoryPlayback.SpeedPreference, change.newValue));
+            menu.Add(storySpeed);
+
+            var fullscreen = new Toggle("全屏")
+            {
+                name = "settings-fullscreen",
+                value = PlayerPrefs.GetInt(FullscreenPreference, Screen.fullScreen ? 1 : 0) != 0
+            };
+            fullscreen.AddToClassList("run-settings-control");
+            fullscreen.RegisterValueChangedCallback(change =>
+            {
+                Screen.fullScreen = change.newValue;
+                PlayerPrefs.SetInt(FullscreenPreference, change.newValue ? 1 : 0);
+            });
+            menu.Add(fullscreen);
+            menu.Add(Button("返回", "run-button run-secondary", "settings-menu-back", () => ShowMenuPage(MenuPage.Main)));
+        }
+
+        private static void AddVolumeControl(VisualElement menu, string title, string name, string preference,
+            float defaultValue, Action<float> apply)
+        {
+            var slider = new SliderInt(title, 0, 100)
+            {
+                name = name,
+                value = Mathf.RoundToInt(PlayerPrefs.GetFloat(preference, defaultValue) * 100f),
+                showInputField = true
+            };
+            slider.AddToClassList("run-settings-control");
+            slider.RegisterValueChangedCallback(change =>
+            {
+                float volume = change.newValue / 100f;
+                PlayerPrefs.SetFloat(preference, volume);
+                apply(volume);
+            });
+            menu.Add(slider);
+        }
+
+        private void OpenNewGame()
+        {
+            SetRun(null);
+            ShowMenuPage(MenuPage.Scenario);
+        }
+
+        private void ShowMenuPage(MenuPage page)
+        {
+            if (_menuPage == MenuPage.Settings)
+            {
+                PlayerPrefs.Save();
+            }
+
+            _menuPage = page;
+            Render(animate: true);
+        }
+
+        private static void QuitGame()
+        {
+            PlayerPrefs.Save();
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
         }
 
         private void RenderMap(VisualElement content)
@@ -449,7 +979,8 @@ namespace Game.UnityUI
 
             var heading = Element("run-map-heading");
             mapPanel.Add(heading);
-            heading.Add(Label("25 层路线图", "run-heading"));
+            int floorCount = _run.Map.Layers.Count;
+            heading.Add(Label($"{floorCount} 层路线图", "run-heading"));
             var legend = Element("run-legend");
             heading.Add(legend);
             legend.Add(Label("可进入", "run-legend-available"));
@@ -463,9 +994,10 @@ namespace Game.UnityUI
             scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
             mapPanel.Add(scroll);
+            UiArt.AddFrame(mapPanel, 5f, bright: true);
 
             var graph = Element("run-map-graph", "run-map-graph");
-            graph.style.height = BoardInset * 2 + (RunMap.FloorCount - 1) * FloorSpacing;
+            graph.style.height = BoardInset * 2 + (floorCount - 1) * FloorSpacing;
             graph.generateVisualContent += DrawRoutes;
             scroll.Add(graph);
 
@@ -481,7 +1013,7 @@ namespace Game.UnityUI
                 var floorNumber = Label(level.ToString("D2", CultureInfo.InvariantCulture), "run-floor-number");
                 floorNumber.style.top = FloorY(level);
                 floorNumber.pickingMode = PickingMode.Ignore;
-                bool isAnchorFloor = level == 1 || level == 11 || level == RunMap.FloorCount;
+                bool isAnchorFloor = floor.Count == 1 && floor[0].Kind is MapRoomKind.Start or MapRoomKind.RareReward or MapRoomKind.Boss;
                 floorNumber.EnableInClassList("anchor-floor", isAnchorFloor);
                 if (isAnchorFloor)
                 {
@@ -489,6 +1021,29 @@ namespace Game.UnityUI
                 }
 
                 graph.Add(floorNumber);
+                if (_run.Map.HasStages && (level - 1) % 10 == 0)
+                {
+                    var routeStage = RunMap.StageForFloor(level);
+                    string stage = routeStage switch
+                    {
+                        RouteStage.Middle => "中期",
+                        RouteStage.Late => "后期",
+                        _ => "前期"
+                    };
+                    int anchor = routeStage switch
+                    {
+                        RouteStage.Middle => RunMap.PhasedRareFloor - 1,
+                        RouteStage.Late => RunMap.PhasedFloorCount - 1,
+                        _ => 0
+                    };
+                    string period = _run.HasGradedEnding ? _run.Map.Layers[anchor][0].Content?.Period : null;
+                    bool namedStage = !string.IsNullOrWhiteSpace(period);
+                    var stageLabel = Label(namedStage ? period : stage, "run-map-stage", $"run-map-stage-{level}");
+                    stageLabel.EnableInClassList("run-map-stage-named", namedStage);
+                    stageLabel.style.top = FloorY(level) + (namedStage ? 21f : 15f);
+                    stageLabel.pickingMode = PickingMode.Ignore;
+                    graph.Add(stageLabel);
+                }
 
                 foreach (var room in floor)
                 {
@@ -501,8 +1056,10 @@ namespace Game.UnityUI
                     var roomLabel = Label(RoomName(room.Kind), "run-room-label");
                     roomLabel.pickingMode = PickingMode.Ignore;
                     roomButton.Add(roomLabel);
-                    roomButton.tooltip = $"第 {room.Floor} 层 · {RoomName(room.Kind)}";
-                    roomButton.style.left = Length.Percent(LanePercent(room.Column));
+                    var chapter = _run.GetLevel(room);
+                    roomButton.tooltip = chapter == null ? $"第 {room.Floor} 层 · {RoomName(room.Kind)}"
+                        : $"第 {room.Floor} 层 · {chapter.Name}\n{LevelText.Subtitle(room.Kind, chapter)}";
+                    roomButton.style.left = Length.Percent(RoomPercent(room));
                     roomButton.style.top = FloorY(room.Floor);
                     string kindClass = room.Kind.ToString().ToLowerInvariant();
                     roomButton.AddToClassList($"run-room-{kindClass}");
@@ -517,7 +1074,7 @@ namespace Game.UnityUI
             }
 
             int focusFloor = _run.Phase == RunPhase.Map
-                ? Math.Min(RunMap.FloorCount, _run.State.Floor + 1)
+                ? Math.Min(floorCount, _run.State.Floor + 1)
                 : Math.Max(1, _run.State.Floor);
             scroll.schedule.Execute(() =>
             {
@@ -588,11 +1145,11 @@ namespace Game.UnityUI
             }
         }
 
-        private static void DrawCartography(Painter2D painter, Rect bounds)
+        private void DrawCartography(Painter2D painter, Rect bounds)
         {
             painter.lineWidth = 1f;
             painter.strokeColor = new Color32(141, 155, 148, 20);
-            for (int floor = 1; floor <= RunMap.FloorCount; floor++)
+            for (int floor = 1; floor <= _run.Map.Layers.Count; floor++)
             {
                 float y = FloorY(floor);
                 DrawLine(painter, new Vector2(45f, y), new Vector2(bounds.width - 12f, y));
@@ -708,9 +1265,9 @@ namespace Game.UnityUI
             painter.Stroke();
         }
 
-        private static Vector2 GraphPoint(MapRoom room, float width)
+        private Vector2 GraphPoint(MapRoom room, float width)
         {
-            return new Vector2(width * LanePercent(room.Column) / 100f, FloorY(room.Floor));
+            return new Vector2(width * RoomPercent(room) / 100f, FloorY(room.Floor));
         }
 
         private void EnterRoom(MapRoom room)
@@ -725,7 +1282,7 @@ namespace Game.UnityUI
 
         private void OpenCurrentRoom()
         {
-            if (_root == null || _run == null || _battleObject != null ||
+            if (_root == null || _run == null || _battleObject != null || _battleIntro != null ||
                 _roomOperation != null || _roomScene.IsValid())
             {
                 return;
@@ -734,7 +1291,7 @@ namespace Game.UnityUI
             _roomNotice = null;
             if (_run.Phase == RunPhase.Encounter)
             {
-                OpenEncounter();
+                ShowEncounterIntro();
             }
             else if (RoomEventScreen.Supports(_run.Phase))
             {
@@ -742,7 +1299,7 @@ namespace Game.UnityUI
             }
         }
 
-        private void OpenRoomScene()
+        private void OpenRoomScene(bool alreadyCovered = false)
         {
             int sceneIndex = SceneUtility.GetBuildIndexByScenePath(RoomScenePath);
             if (sceneIndex < 0)
@@ -756,6 +1313,11 @@ namespace Game.UnityUI
             var requestedRun = _run;
             _mapShell.SetEnabled(false);
             _mapShell.AddToClassList("run-loading");
+            UiCurtain.Cover(_root, () => LoadRoomScene(sceneIndex, requestedRun), alreadyCovered);
+        }
+
+        private void LoadRoomScene(int sceneIndex, RunSession requestedRun)
+        {
             try
             {
                 _roomOperation = SceneManager.LoadSceneAsync(sceneIndex, LoadSceneMode.Additive);
@@ -801,8 +1363,15 @@ namespace Game.UnityUI
                 }
 
                 _root.style.display = DisplayStyle.None;
-                screen.Bind(requestedRun, CloseRoomScene);
+                screen.Bind(requestedRun, CloseRoomScene, FinishRoomDefeat, _audio);
+                _audio?.PlayMusic(GameMusicCue.Room, requestedRun.Scenario.Id);
             };
+        }
+
+        private void FinishRoomDefeat(RoomChoiceResult receipt)
+        {
+            _defeatReceipt = receipt;
+            CloseRoomScene();
         }
 
         private void CloseRoomScene()
@@ -844,6 +1413,7 @@ namespace Game.UnityUI
 
             _root.style.display = DisplayStyle.Flex;
             Render(animate: true);
+            UiCurtain.Reveal(_root);
         }
 
         private void ShowRoomFailure()
@@ -852,15 +1422,92 @@ namespace Game.UnityUI
             RestoreMap();
         }
 
-        private void OpenEncounter()
+        private string EncounterTitle()
         {
             var room = _run.State.CurrentRoom;
+            var text = _run.Scenario.Text;
+            return _run.CurrentLevel?.Name ?? (room.Kind == MapRoomKind.Boss ? text.BossTitle : text.BattleTitle);
+        }
+
+        private void ShowEncounterIntro()
+        {
+            _audio?.PlaySound(GameSoundCue.BattleIntro);
+            var chapter = StoryChapter.ForRoom(_run);
+            var intro = Element("run-battle-intro run-battle-intro-entering", "run-battle-intro");
+            intro.styleSheets.Add(Resources.Load<StyleSheet>("StoryPlayback"));
+            _battleIntro = intro;
+            _mapShell.SetEnabled(false);
+            _root.Add(intro);
+
+            var content = Element("run-battle-intro-content");
+            intro.Add(content);
+            content.Add(Label(chapter.Subtitle, "run-battle-intro-subtitle"));
+            content.Add(Label(chapter.Title, "run-battle-intro-title"));
+            var challenge = _run.Battle.Snapshot;
+            content.Add(Label($"{challenge.TurnLimit} 回合 · 目标 {challenge.BenefitTarget} {challenge.Scenario.BenefitName}",
+                "run-battle-intro-subtitle", "run-encounter-target"));
+            if (_run.IsGradedFinalEncounter)
+            {
+                content.Add(Label($"战后{challenge.Scenario.HealthName}大于 0 即可通关，结局等级按累计{challenge.Scenario.BenefitName}评定。",
+                    "run-battle-intro-copy", "run-encounter-ending-rule"));
+            }
+            if (_run.GetTurnHealthCost(1) > 0)
+            {
+                int first = _run.GetTurnHealthCost(1);
+                content.Add(Label($"结算时消耗{challenge.Scenario.HealthName}。第 1 回合扣 {first}，后续按回合数扣。",
+                    "run-battle-intro-copy", "run-encounter-health-cost"));
+            }
+            var briefing = new ScrollView(ScrollViewMode.Vertical);
+            briefing.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            briefing.AddToClassList("run-battle-intro-briefing");
+            content.Add(briefing);
+            StoryPlayback.AddText(briefing, chapter, "run-battle-intro-copy");
+
+            var enter = Button("进入战斗", "run-button run-primary run-battle-intro-enter", "run-battle-intro-enter", () =>
+            {
+                if (_battleIntro != intro)
+                {
+                    return;
+                }
+
+                content.SetEnabled(false);
+                UiCurtain.Cover(intro, () =>
+                {
+                    _battleIntro = null;
+                    OpenEncounter();
+                    intro.RemoveFromHierarchy();
+                });
+            });
+            var actions = Element("story-playback-actions");
+            var showAll = StoryPlayback.ShowAllButton();
+            enter.SetEnabled(false);
+            actions.Add(enter);
+            actions.Add(showAll);
+            content.Add(actions);
+            StoryPlayback.Play(intro, briefing, showAll, _audio, () =>
+            {
+                _run.MarkCurrentBriefingSeen();
+                enter.SetEnabled(true);
+                enter.Focus();
+            }, startDelay: 150, linger: 0, showImmediately: _run.HasSeenCurrentBriefing);
+            intro.schedule.Execute(() =>
+            {
+                intro.RemoveFromClassList("run-battle-intro-entering");
+                if (!enter.enabledSelf)
+                    showAll.Focus();
+            }).StartingIn(EnterAnimationDelay);
+        }
+
+        private void OpenEncounter()
+        {
             _root.style.display = DisplayStyle.None;
             _battleObject = new GameObject("Run Battle");
+            // 激活对象会触发 BattleScreen.OnEnable，先绑定本局的战斗再激活界面。
             _battleObject.SetActive(false);
             var battle = _battleObject.AddComponent<BattleScreen>();
-            battle.BindEncounter(_run.Battle, RoomName(room.Kind), FinishEncounter, battleBackground, _run);
+            battle.BindEncounter(_run.Battle, EncounterTitle(), FinishEncounter, battleBackground, _run, _audio);
             _battleObject.SetActive(true);
+            _audio?.PlayMusic(GameMusicCue.Battle, _run.Scenario.Id);
         }
 
         private void FinishEncounter()
@@ -870,11 +1517,23 @@ namespace Game.UnityUI
                 return;
             }
 
-            _battleObject.SetActive(false);
-            Destroy(_battleObject);
-            _battleObject = null;
-            RestoreMap();
-            OpenCurrentRoom();
+            // 先提交结果和对应存档，再播放场景交接。
+            _battleObject.GetComponent<BattleScreen>().PlayExit(() =>
+            {
+                _battleObject.SetActive(false);
+                Destroy(_battleObject);
+                _battleObject = null;
+                if (RoomEventScreen.Supports(_run.Phase))
+                {
+                    _root.style.display = DisplayStyle.Flex;
+                    Render();
+                    OpenRoomScene(alreadyCovered: true);
+                }
+                else
+                {
+                    RestoreMap();
+                }
+            });
         }
 
         private void ReturnToMenu()
@@ -886,6 +1545,7 @@ namespace Game.UnityUI
 
             // 退出不会创建新的保存节点。继续游戏重新读取最近的进出房间检查点。
             SetRun(null);
+            _menuPage = MenuPage.Main;
             _roomNotice = null;
             Render(animate: true);
         }
@@ -896,16 +1556,17 @@ namespace Game.UnityUI
             {
                 MapRoomKind.Start => "初始组",
                 MapRoomKind.Reward => "奖励",
-                MapRoomKind.Event => "事件",
+                MapRoomKind.Event => "抉择",
                 MapRoomKind.RareReward => "稀有奖励",
                 MapRoomKind.Boss => "首领关卡",
                 _ => "挑战"
             };
         }
 
-        private static float FloorY(int floor) => BoardInset + (RunMap.FloorCount - floor) * FloorSpacing;
+        private float FloorY(int floor) => BoardInset + (_run.Map.Layers.Count - floor) * FloorSpacing;
 
-        private static float LanePercent(int lane) => FirstLanePercent + lane * LaneSpacingPercent;
+        private static float RoomPercent(MapRoom room) => room.HorizontalPosition.HasValue
+            ? room.HorizontalPosition.Value * 100f : FirstLanePercent + room.Column * LaneSpacingPercent;
 
         private static VisualElement Element(string classes, string name = null)
         {
@@ -921,9 +1582,13 @@ namespace Game.UnityUI
             return element;
         }
 
-        private static Button Button(string text, string classes, string name, Action action)
+        private Button Button(string text, string classes, string name, Action action)
         {
-            var button = new Button(action) { text = text, name = name };
+            var button = new Button(() =>
+            {
+                _audio?.PlaySound(GameSoundCue.ButtonClick);
+                action();
+            }) { text = text, name = name };
             SetClasses(button, classes);
             return button;
         }

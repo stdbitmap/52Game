@@ -13,13 +13,25 @@ namespace Game.Contracts
         /// <summary>结算后从本次挑战移除，下次挑战仍从局外牌组取得这张牌。</summary>
         Exhaust = 2,
         /// <summary>仅可在最后一回合使用，即使同时带有馈赠也要遵守。</summary>
-        Emergency = 4
+        Emergency = 4,
+        /// <summary>开局洗牌完成后，按局外牌组顺序放到抽牌堆顶。</summary>
+        Innate = 8,
+        /// <summary>会占用抽牌和手牌的位置，无法打出。</summary>
+        Curse = 16
+    }
+
+    /// <summary>卡牌定义的稀有度，决定它进入哪个卡牌奖励池。</summary>
+    public enum CardRarity
+    {
+        Common,
+        Rare
     }
 
     /// <summary>一类卡牌共用的内容模板，保存卡牌名称和按声明顺序结算的效果。</summary>
     public sealed class CardDefinition
     {
-        private const CardKeyword AvailableKeywords = CardKeyword.Gift | CardKeyword.Exhaust | CardKeyword.Emergency;
+        internal const CardKeyword AvailableKeywords =
+            CardKeyword.Gift | CardKeyword.Exhaust | CardKeyword.Emergency | CardKeyword.Innate | CardKeyword.Curse;
 
         public CardDefinition(string id, string name, IEnumerable<CardEffect> effects)
             : this(id, name, effects, CardKeyword.None)
@@ -32,7 +44,8 @@ namespace Game.Contracts
             IEnumerable<CardEffect> effects,
             CardKeyword keywords = CardKeyword.None,
             string artworkAddress = null,
-            string descriptionAddress = null)
+            string descriptionAddress = null,
+            CardRarity rarity = CardRarity.Common)
         {
             if (string.IsNullOrWhiteSpace(id))
             {
@@ -49,6 +62,11 @@ namespace Game.Contracts
                 throw new ArgumentOutOfRangeException(nameof(keywords));
             }
 
+            if (rarity is not (CardRarity.Common or CardRarity.Rare))
+            {
+                throw new ArgumentOutOfRangeException(nameof(rarity));
+            }
+
             // 拷贝输入集合，避免配置方修改原列表时改变已经创建的卡牌。
             var orderedEffects = new List<CardEffect>(effects);
             if (orderedEffects.Contains(null))
@@ -56,9 +74,15 @@ namespace Game.Contracts
                 throw new ArgumentException("Card effects cannot contain null entries.", nameof(effects));
             }
 
+            if ((keywords & CardKeyword.Gift) == 0 && orderedEffects.Exists(effect => effect.RequiresGift))
+            {
+                throw new ArgumentException("Resolving a queued card immediately requires the Gift keyword.", nameof(effects));
+            }
+
             Id = id;
             Name = name;
             Keywords = keywords;
+            Rarity = rarity;
             ArtworkAddress = artworkAddress?.Trim() ?? string.Empty;
             DescriptionAddress = descriptionAddress?.Trim() ?? string.Empty;
             Effects = orderedEffects.AsReadOnly();
@@ -71,6 +95,7 @@ namespace Game.Contracts
 
         /// <summary>可以通过按位或为同一张牌组合多个关键字。</summary>
         public CardKeyword Keywords { get; }
+        public CardRarity Rarity { get; }
 
         /// <summary>供表现层查询卡图的资源键。空字符串表示沿用普通卡面。</summary>
         public string ArtworkAddress { get; }

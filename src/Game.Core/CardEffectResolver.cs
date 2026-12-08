@@ -7,79 +7,121 @@ namespace Game.Core
     /// <summary>本卡触发时的队列与回合状态，用于判定条件和动态收益。</summary>
     internal readonly struct CardEffectContext
     {
-        internal CardEffectContext(int earlierCards, int laterCards, int effectDraws, int queuedCards, bool isLastCard)
+        internal CardEffectContext(int earlierCards, int laterCards, bool isQueueFull, bool isLastCard,
+            bool hasQueuePosition = true)
         {
             EarlierCards = earlierCards;
             LaterCards = laterCards;
-            EffectDraws = effectDraws;
-            QueuedCards = queuedCards;
+            IsQueueFull = isQueueFull;
             IsLastCard = isLastCard;
+            HasQueuePosition = hasQueuePosition;
         }
 
         internal int EarlierCards { get; }
         internal int LaterCards { get; }
-        internal int EffectDraws { get; }
-        internal int QueuedCards { get; }
+        internal bool IsQueueFull { get; }
         internal bool IsLastCard { get; }
+        internal bool HasQueuePosition { get; }
     }
 
     /// <summary>按卡牌定义的顺序执行效果，保留每步结果供后续效果和界面读取。</summary>
     internal static class CardEffectResolver
     {
-        internal static CardResolution Resolve(
+        internal static IEnumerable<BattleCardChoice> Resolve(
             CardInstance card,
             int slotIndex,
+            IReadOnlyList<CardEffect> effects,
             CardEffectContext context,
-            Func<int, int> drawCards)
+            BattleSession battle,
+            List<CardResolution> queueResolutions)
         {
-            var resolutions = new List<CardEffectResolution>(card.Definition.Effects.Count);
-            int previousEffectDraws = 0;
-            int effectDraws = context.EffectDraws;
+            var resolutions = new List<CardEffectResolution>(effects.Count);
+            CardEffectResolution previous = null;
 
-            foreach (var effect in card.Definition.Effects)
+            foreach (var effect in effects)
             {
-                var result = MeetsCondition(effect.Condition, context, previousEffectDraws)
-                    ? Apply(effect, context.EarlierCards, context.LaterCards, effectDraws, drawCards)
-                    : CardEffectResolution.Skipped(effect);
+                CardEffectResolution result;
+                if (!MeetsCondition(effect.Condition, context, previous))
+                {
+                    result = CardEffectResolution.Skipped(effect);
+                }
+                else if (effect.RequiresCardChoice)
+                {
+                    var choice = battle.CreateDiscardChoice(card, effect);
+                    int moved = 0;
+                    if (choice != null)
+                    {
+                        yield return choice;
+                        moved = battle.MoveChosenDiscardCard(effect.Destination);
+                    }
+                    result = new CardEffectResolution(effect, cardsMoved: moved);
+                }
+                else if (effect.Kind == CardEffectKind.ResolveQueuedCard)
+                {
+                    var nested = battle.ResolveNextQueuedCard(queueResolutions);
+                    if (nested != null)
+                    {
+                        foreach (var choice in nested)
+                            yield return choice;
+                    }
+                    result = new CardEffectResolution(effect, cardsDequeued: nested == null ? 0 : 1);
+                }
+                else
+                {
+                    result = Apply(effect, card, slotIndex, context, battle);
+                }
 
                 // 上一步只看同一卡上的紧邻效果。按抽牌数加收益则统计本回合已发生的所有效果抽牌。
-                previousEffectDraws = result.CardsDrawn;
-                effectDraws += result.CardsDrawn;
+                previous = result;
                 resolutions.Add(result);
+                battle.RecordEffect(card, context.HasQueuePosition ? slotIndex : -1, result);
             }
 
-            return new CardResolution(card, slotIndex, resolutions);
+            queueResolutions.Add(new CardResolution(card, slotIndex, resolutions));
         }
 
         private static bool MeetsCondition(
-            CardEffectCondition condition, CardEffectContext context, int previousEffectDraws)
+            CardEffectCondition condition, CardEffectContext context, CardEffectResolution previous)
         {
             return condition switch
             {
                 CardEffectCondition.Always => true,
-                CardEffectCondition.FirstCard => context.EarlierCards == 0,
+                CardEffectCondition.FirstCard => context.HasQueuePosition && context.EarlierCards == 0,
                 CardEffectCondition.LastCard => context.IsLastCard,
-                CardEffectCondition.FullQueue => context.QueuedCards == BattleSnapshot.QueueCapacity,
-                CardEffectCondition.PreviousEffectDrewCards => previousEffectDraws > 0,
+                CardEffectCondition.FullQueue => context.IsQueueFull,
+                CardEffectCondition.PreviousEffectDrewCards => previous?.CardsDrawn > 0,
+                CardEffectCondition.PreviousEffectMovedCards => previous?.CardsMoved > 0,
+                CardEffectCondition.PreviousEffectPushedCard => previous?.CardsPushed > 0,
                 _ => throw new ArgumentOutOfRangeException(nameof(condition), condition, null)
             };
         }
 
-        private static CardEffectResolution Apply(
-            CardEffect effect, int earlierCards, int laterCards, int effectDraws, Func<int, int> drawCards)
+        private static CardEffectResolution Apply(CardEffect effect, CardInstance card, int slotIndex,
+            CardEffectContext context, BattleSession battle)
         {
-            if (effect.Kind == CardEffectKind.Draw)
+            switch (effect.Kind)
             {
-                // 从会话抽牌，沿用同一套抽牌、重洗和卡牌位置规则。
-                return new CardEffectResolution(effect, benefitPerGrant: 0, cardsDrawn: drawCards(effect.Amount));
+                case CardEffectKind.Draw:
+                    return new CardEffectResolution(effect, cardsDrawn: battle.DrawFromEffect(effect.Amount));
+                case CardEffectKind.MoveCards:
+                    return new CardEffectResolution(effect, cardsMoved: battle.MoveCards(effect));
+                case CardEffectKind.CreateCards:
+                    return new CardEffectResolution(effect, cardsCreated: battle.CreateCards(effect));
+                case CardEffectKind.PushToQueue:
+                    return new CardEffectResolution(effect, cardsPushed: battle.PushToQueue(effect) ? 1 : 0);
+                case CardEffectKind.NextTurn:
+                    return new CardEffectResolution(effect,
+                        operationsScheduled: battle.ScheduleNextTurn(card, slotIndex, effect.Operation) ? 1 : 0);
+                case CardEffectKind.ChangeQueueCapacity:
+                    return new CardEffectResolution(effect, queueCapacityDelta: battle.ChangeQueueCapacity(effect.Amount));
             }
 
             int multiplier = effect.Kind switch
             {
                 CardEffectKind.GainBenefit => 1,
-                CardEffectKind.GainBenefitPerEarlierCard => earlierCards,
-                CardEffectKind.GainBenefitPerLaterCard => laterCards,
-                CardEffectKind.GainBenefitPerDrawnCard => effectDraws,
+                CardEffectKind.GainBenefitPerEarlierCard => context.EarlierCards,
+                CardEffectKind.GainBenefitPerLaterCard => context.LaterCards,
+                CardEffectKind.GainBenefitPerDrawnCard => battle.EffectDrawsThisTurn,
                 _ => throw new InvalidOperationException($"Unsupported card effect: {effect.Kind}.")
             };
             return new CardEffectResolution(effect, (long)effect.Amount * multiplier, cardsDrawn: 0);

@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Game.Contracts;
 using Game.Core;
@@ -59,17 +58,8 @@ namespace Game.Content
             Organize, Organize
         };
 
-        /// <summary>
-        /// 从 ScenarioTerms 读取剧本 ID、显示名称、收益名称和设施名称。
-        /// 将来的启动层可以用这份列表展示剧本选项，并把所选项交给 CreateChallenge。
-        /// </summary>
-        public static IReadOnlyList<ScenarioTerms> Scenarios { get; } = Array.AsReadOnly(new[]
-        {
-            new ScenarioTerms("technology", "科技", "科技点", "设施"),
-            new ScenarioTerms("ecology", "生态", "生态点", "保护区"),
-            new ScenarioTerms("culture", "文化", "文化点", "博物馆"),
-            new ScenarioTerms("economy", "经济", "经济点", "子公司")
-        });
+        /// <summary>供按术语创建自定义演示战斗的调用方使用。</summary>
+        public static IReadOnlyList<ScenarioTerms> Scenarios => ScenarioCatalog.Terms;
 
         /// <summary>
         /// 为所选剧本生成挑战配置，调用方可将配置与随机种子一起传给 BattleSession。

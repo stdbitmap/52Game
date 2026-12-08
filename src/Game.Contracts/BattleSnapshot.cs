@@ -12,41 +12,63 @@ namespace Game.Contracts
         Lost
     }
 
-    /// <summary>单条卡牌效果的执行结果，供界面按原顺序展示收益和抽牌。</summary>
+    /// <summary>单条卡牌效果的实际执行结果。</summary>
     public sealed class CardEffectResolution
     {
         public CardEffectResolution(CardEffect effect, long benefitPerGrant, int cardsDrawn)
-            : this(effect, benefitPerGrant, cardsDrawn, applied: true)
+            : this(true, effect, benefitPerGrant, cardsDrawn, 0, 0, 0, 0, 0, 0)
         {
         }
 
-        private CardEffectResolution(CardEffect effect, long benefitPerGrant, int cardsDrawn, bool applied)
+        public CardEffectResolution(CardEffect effect, long benefitPerGrant = 0, int cardsDrawn = 0,
+            int cardsMoved = 0, int cardsCreated = 0, int operationsScheduled = 0, int cardsPushed = 0,
+            int queueCapacityDelta = 0, int cardsDequeued = 0)
+            : this(true, effect, benefitPerGrant, cardsDrawn, cardsMoved, cardsCreated, operationsScheduled, cardsPushed,
+                queueCapacityDelta, cardsDequeued)
+        {
+        }
+
+        private CardEffectResolution(bool applied, CardEffect effect, long benefitPerGrant, int cardsDrawn,
+            int cardsMoved, int cardsCreated, int operationsScheduled, int cardsPushed,
+            int queueCapacityDelta, int cardsDequeued)
         {
             Effect = effect ?? throw new ArgumentNullException(nameof(effect));
             BenefitPerGrant = benefitPerGrant;
-            CardsDrawn = cardsDrawn;
             Applied = applied;
+            CardsDrawn = cardsDrawn;
+            CardsMoved = cardsMoved;
+            CardsCreated = cardsCreated;
+            OperationsScheduled = operationsScheduled;
+            CardsPushed = cardsPushed;
+            QueueCapacityDelta = queueCapacityDelta;
+            CardsDequeued = cardsDequeued;
         }
 
         /// <summary>记录条件未满足的效果，保留它在卡牌效果列表中的位置。</summary>
         public static CardEffectResolution Skipped(CardEffect effect)
         {
-            return new CardEffectResolution(effect, benefitPerGrant: 0, cardsDrawn: 0, applied: false);
+            return new CardEffectResolution(false, effect, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
         public CardEffect Effect { get; }
 
-        /// <summary>是否执行了效果。效果执行后收益或实际抽牌数仍可能为 0。</summary>
+        /// <summary>是否执行了效果。实际收益和操作数量可以为 0。</summary>
         public bool Applied { get; }
 
         /// <summary>套用队列和抽牌计数后，每段实际获得的收益。</summary>
         public long BenefitPerGrant { get; }
 
-        /// <summary>本效果的收益段数。抽牌或未触发的效果为 0。</summary>
-        public int BenefitGrantCount => Applied && Effect.Kind != CardEffectKind.Draw ? Effect.RepeatCount : 0;
+        /// <summary>本条效果的收益段数。未触发或无收益效果时为 0。</summary>
+        public int BenefitGrantCount => Applied && Effect.GrantsBenefitDirectly ? Effect.RepeatCount : 0;
 
         public long BenefitGained => BenefitPerGrant * BenefitGrantCount;
         public int CardsDrawn { get; }
+        public int CardsMoved { get; }
+        public int CardsCreated { get; }
+        public int OperationsScheduled { get; }
+        public int CardsPushed { get; }
+        public int QueueCapacityDelta { get; }
+        public int CardsDequeued { get; }
     }
 
     /// <summary>一张卡牌的结算记录，包含所在槽位、收益与抽牌总数，以及按顺序执行的效果。</summary>
@@ -92,14 +114,32 @@ namespace Game.Contracts
         public int Count { get; }
     }
 
+    /// <summary>当前暂停结算的移牌效果，以及可选择的卡牌实例。</summary>
+    public sealed class BattleCardChoice
+    {
+        public BattleCardChoice(CardInstance trigger, CardEffect effect, IEnumerable<CardInstance> candidates)
+        {
+            Trigger = trigger;
+            Effect = effect;
+            Candidates = new List<CardInstance>(candidates).AsReadOnly();
+        }
+
+        public CardInstance Trigger { get; }
+        public CardEffect Effect { get; }
+        public IReadOnlyList<CardInstance> Candidates { get; }
+    }
+
     /// <summary>
     /// 一次读取所得的完整战斗状态。手牌、队列和结算记录均为只读副本，
     /// 界面可保留旧快照，用于比较变化和播放反馈。
     /// </summary>
     public sealed class BattleSnapshot
     {
-        /// <summary>从左至右参与结算的固定槽位总数。</summary>
+        /// <summary>无容量调整时的默认槽位数。当前槽位数取 Queue.Count。</summary>
         public const int QueueCapacity = 5;
+        public const int MinQueueCapacity = 1;
+        public const int MaxQueueCapacity = 8;
+        public const int HandCapacity = 8;
 
         public BattleSnapshot(
             int revision,
@@ -117,12 +157,14 @@ namespace Game.Contracts
             IEnumerable<CardResolution> lastResolutions,
             IEnumerable<CardResolution> immediateResolutions = null,
             IEnumerable<PileCardSummary> drawPileContents = null,
-            IEnumerable<PileCardSummary> discardPileContents = null)
+            IEnumerable<PileCardSummary> discardPileContents = null,
+            IEnumerable<CardResolution> startOfTurnResolutions = null,
+            bool canFinishWithQueuedCards = false, BattleCardChoice pendingCardChoice = null)
         {
             var queueSlots = new List<CardInstance>(queue);
-            if (queueSlots.Count != QueueCapacity)
+            if (queueSlots.Count < MinQueueCapacity || queueSlots.Count > MaxQueueCapacity)
             {
-                throw new ArgumentException($"The queue must contain {QueueCapacity} slots.", nameof(queue));
+                throw new ArgumentException($"The queue must contain {MinQueueCapacity} to {MaxQueueCapacity} slots.", nameof(queue));
             }
 
             Revision = revision;
@@ -142,15 +184,19 @@ namespace Game.Contracts
             LastResolutions = new List<CardResolution>(lastResolutions).AsReadOnly();
             ImmediateResolutions = new List<CardResolution>(
                 immediateResolutions ?? Array.Empty<CardResolution>()).AsReadOnly();
-            CanFinishEarly = phase == BattlePhase.Planning
+            StartOfTurnResolutions = new List<CardResolution>(
+                startOfTurnResolutions ?? Array.Empty<CardResolution>()).AsReadOnly();
+            PendingCardChoice = pendingCardChoice;
+            CanFinishEarly = phase == BattlePhase.Planning && pendingCardChoice == null
                 && benefit >= benefitTarget
-                && queueSlots.All(card => card == null);
+                && (canFinishWithQueuedCards || queueSlots.All(card => card == null));
         }
 
         /// <summary>当前挑战的快照版本。提交命令时传回读取操作所依据的版本。</summary>
         public int Revision { get; }
         public ScenarioTerms Scenario { get; }
         public BattlePhase Phase { get; }
+        public BattleCardChoice PendingCardChoice { get; }
 
         /// <summary>当前回合编号，从 1 开始。挑战结束时保留结束所在的回合编号。</summary>
         public int Turn { get; }
@@ -159,7 +205,7 @@ namespace Game.Contracts
         public long BenefitTarget { get; }
         public IReadOnlyList<CardInstance> Hand { get; }
 
-        /// <summary>五个槽位从左至右排列，索引从 0 到 4，值为 null 表示空槽。</summary>
+        /// <summary>当前槽位从左至右排列，索引从 0 开始，值为 null 表示空槽。</summary>
         public IReadOnlyList<CardInstance> Queue { get; }
         public int DrawCount { get; }
         public int DiscardCount { get; }
@@ -179,10 +225,13 @@ namespace Game.Contracts
         /// </summary>
         public IReadOnlyList<CardResolution> LastResolutions { get; }
 
-        /// <summary>当前回合已实际触发的馈赠。结束回合后并入 LastResolutions。</summary>
+        /// <summary>当前回合规划阶段已实际触发的结算。结束回合后并入 LastResolutions。</summary>
         public IReadOnlyList<CardResolution> ImmediateResolutions { get; }
 
-        /// <summary>规划阶段已达成目标且队列为空时为 true，可用于启用提前完成按钮。</summary>
+        /// <summary>本回合开局时执行的延期操作，槽位来自原卡牌的触发记录。</summary>
+        public IReadOnlyList<CardResolution> StartOfTurnResolutions { get; }
+
+        /// <summary>已达标且可以提前完成。馈赠使本回合达标时，提前完成会先结算剩余队列。</summary>
         public bool CanFinishEarly { get; }
     }
 }

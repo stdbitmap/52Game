@@ -1,3 +1,5 @@
+@import url("CardFace.uss");
+
 .room-event-screen {
     --room-ink: #e9ebe2;
     --room-muted: #b7c0b6;
@@ -8,6 +10,8 @@
     align-items: center;
     padding: 26px 44px 24px 44px;
     background-color: #171d21;
+    background-image: url("UiWash.png");
+    background-size: 100% 100%;
     color: var(--room-ink);
     font-size: 15px;
 }
@@ -31,7 +35,7 @@
     min-height: 56px;
     padding: 0 0 13px 0;
     border-bottom-width: 1px;
-    border-bottom-color: var(--room-line);
+    border-bottom-color: #837453;
 }
 
 .room-event-path, .room-event-caption {
@@ -63,7 +67,7 @@
     opacity: 1;
     translate: 0 0;
     transition-property: opacity, translate;
-    transition-duration: 180ms;
+    transition-duration: 220ms;
     transition-timing-function: ease-out;
 }
 
@@ -75,18 +79,21 @@
 .room-event-context {
     width: 35%;
     min-width: 186px;
+    min-height: 0;
     max-width: 386px;
     padding: 12px 34px 16px 0;
     border-right-width: 1px;
-    border-right-color: var(--room-line);
+    border-right-color: #6f684e;
 }
 
 .room-event-kind {
     align-self: flex-start;
     margin: 0 0 15px 0;
     padding: 3px 9px;
-    background-color: var(--room-accent);
-    color: #20251d;
+    border-width: 1px;
+    border-color: #a48a57;
+    background-color: #d5be87;
+    color: #24271d;
     font-size: 13px;
     -unity-font-style: bold;
 }
@@ -120,11 +127,21 @@
     flex-shrink: 0;
     margin: 0 8px 10px 0;
     padding: 12px 15px;
-    border-left-width: 2px;
-    border-left-color: #728279;
-    border-bottom-width: 1px;
-    border-bottom-color: #3b4841;
-    background-color: #252e2f;
+    border-width: 1px;
+    border-color: #49594f;
+    border-left-width: 3px;
+    border-left-color: #8a815c;
+    background-color: #25312e;
+}
+
+.room-event-option {
+    transition-property: border-left-color, background-color;
+    transition-duration: 150ms;
+    transition-timing-function: ease-out;
+}
+.room-event-option:hover {
+    border-left-color: var(--room-accent);
+    background-color: #2c3736;
 }
 
 .room-event-report {
@@ -146,10 +163,124 @@
     -unity-font-style: bold;
 }
 
+.room-event-action-heading {
+    margin: 3px 0 8px 0;
+}
+
+.room-card-reward-overlay {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(8, 11, 13, 0.83);
+    opacity: 1;
+    transition-property: opacity;
+    transition-duration: 170ms;
+    transition-timing-function: ease-out;
+}
+
+.room-card-reward-dialog {
+    width: 90%;
+    max-width: 920px;
+    max-height: 90%;
+    padding: 18px 17px 18px 25px;
+    border-width: 1px;
+    border-color: #7c6b49;
+    background-color: #202b29;
+    translate: 0 0;
+    transition-property: translate;
+    transition-duration: 205ms;
+    transition-timing-function: ease-out;
+}
+
+.room-card-reward-overlay.room-dialog-entering { opacity: 0; }
+.room-dialog-entering > .room-card-reward-dialog { translate: 0 10px; }
+.room-card-reward-overlay.room-dialog-leaving {
+    opacity: 0;
+    transition-duration: 135ms;
+    transition-timing-function: ease-in;
+}
+.room-dialog-leaving > .room-card-reward-dialog { translate: 0 8px; transition-duration: 135ms; }
+.room-reward-dialog-title { margin: 0 0 9px 0; padding: 0; font-size: 22px; -unity-font-style: bold; }
+.room-reward-dialog-body { flex-shrink: 1; min-height: 0; }
+.room-reward-dialog-footer {
+    flex-shrink: 0;
+    flex-direction: row;
+    justify-content: flex-end;
+    padding-top: 10px;
+    border-top-width: 1px;
+    border-top-color: var(--room-line);
+}
+.room-reward-dialog-footer .room-event-secondary { min-width: 92px; }
+
+.room-reward-cards {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    margin: 0 0 14px 0;
+}
+
+.room-reward-card {
+    width: 264px;
+    height: 396px;
+    flex-shrink: 0;
+    min-width: 0;
+    padding: 12px;
+    background-color: #303936;
+    border-width: 2px;
+    border-color: #a3ab91;
+    border-radius: 5px;
+    overflow: hidden;
+}
+
+.room-reward-card.is-rare { border-color: #d6a954; }
+
+.room-reward-choice {
+    margin: 0 12px 8px 0;
+    flex-shrink: 0;
+    opacity: 1;
+    translate: 0 0;
+    transition-property: opacity, translate;
+    transition-duration: 200ms;
+    transition-timing-function: ease-out;
+}
+.room-reward-cards > .room-reward-entering { opacity: 0; translate: 0 11px; }
+
+.room-reward-card-rarity, .room-reward-card-effect {
+    margin: 0;
+    padding: 0;
+    white-space: normal;
+}
+
+.room-reward-card-body { margin: 5px 11px 12% 11px; padding: 5px 8px 4px 8px; }
+.room-reward-card-rarity { margin-bottom: 3px; color: #c4ddd2; font-size: 12px; -unity-font-style: bold; }
+.room-reward-card.is-rare .room-reward-card-rarity { color: #f4cf8d; }
+.room-reward-card-name { font-size: 18px; }
+.room-reward-card-effect { margin-top: 4px; color: #f3efdf; font-size: 14px; }
+.room-reward-choice > .room-reward-card-pick { min-width: 0; flex-shrink: 0; margin: 7px 7px 0 7px; }
+.room-reward-card-single { margin-top: 10px; }
+.room-card-reward-dialog .room-reward-cards { justify-content: center; }
+.room-reward-card.has-scenario-frame {
+    border-width: 0;
+    background-color: transparent;
+    overflow: visible;
+}
+.room-reward-card .scenario-card-backing { background-color: #282f2c; }
+
 .room-event-option-description {
     margin-top: 4px;
     color: var(--room-muted);
 }
+
+.room-event-commitment {
+    margin-top: 6px;
+    color: #cdaa9d;
+}
+.room-context-hint { margin-top: 11px; padding: 4px 8px; border-left-width: 2px; border-left-color: #ac7969; font-size: 14px; }
+.room-story-recall-title { margin: 17px 0 5px 0; padding: 0; color: #d7c498; font-size: 13px; -unity-font-style: bold; }
 
 .room-event-option-effect {
     margin-top: 6px;
@@ -184,6 +315,9 @@
     background-color: #1f2828;
     color: var(--room-ink);
     -unity-text-align: middle-center;
+    transition-property: background-color, border-color, scale;
+    transition-duration: 125ms;
+    transition-timing-function: ease-out;
 }
 
 .room-event-primary {
@@ -194,14 +328,16 @@
     -unity-font-style: bold;
 }
 
-.room-event-primary:hover {
+.room-event-primary:hover, .room-event-primary:focus {
     border-color: #f0f3a1;
     background-color: #f0f3a1;
 }
 
-.room-event-secondary:hover {
+.room-event-secondary:hover, .room-event-secondary:focus {
     border-color: var(--room-accent);
 }
+
+.room-event-primary:active, .room-event-secondary:active { scale: 0.97 0.97; }
 
 .room-event-primary:disabled, .room-event-secondary:disabled {
     opacity: 0.55;
@@ -216,3 +352,77 @@
     min-width: 144px;
     min-height: 42px;
 }
+
+.room-package-option { margin-bottom: 8px; padding-top: 12px; padding-bottom: 10px; }
+.room-package-option .room-event-option-footer { margin-top: 7px; }
+.room-package-option .room-event-option-effect {
+    margin-top: 9px;
+    padding: 7px 10px;
+    background-color: rgba(14, 22, 22, 0.56);
+}
+
+.room-event-screen .unity-scroller--vertical,
+.room-event-screen .unity-scroller--vertical .unity-base-slider__tracker {
+    background-color: #182323;
+    border-color: #43534e;
+}
+.room-event-screen .unity-scroller--vertical .unity-base-slider__dragger {
+    background-color: #516a61;
+    border-color: #71857b;
+}
+.room-event-screen .unity-scroller--vertical .unity-scroller__low-button,
+.room-event-screen .unity-scroller--vertical .unity-scroller__high-button {
+    background-color: #283933;
+    border-color: #546b60;
+    -unity-background-image-tint-color: #c0cec5;
+}
+
+.room-receipt-list { flex-grow: 1; min-height: 0; }
+.room-receipt-row {
+    flex-direction: row;
+    flex-shrink: 0;
+    align-items: center;
+    min-height: 61px;
+    margin: 0 8px 8px 0;
+    padding: 10px 13px;
+    border-width: 1px;
+    border-color: #4d6159;
+    border-left-width: 3px;
+    border-left-color: #9eaa6c;
+    background-color: #283230;
+    transition-property: background-color, border-left-color;
+    transition-duration: 175ms;
+    transition-timing-function: ease-out;
+}
+.room-receipt-row.is-complete {
+    border-left-color: #769286;
+    background-color: #232d2c;
+}
+.room-receipt-copy { flex-grow: 1; flex-basis: 0; min-width: 0; }
+.room-receipt-title, .room-receipt-detail, .room-receipt-empty, .room-receipt-hint {
+    margin: 0;
+    padding: 0;
+    white-space: normal;
+}
+.room-receipt-title { font-size: 17px; -unity-font-style: bold; }
+.room-receipt-detail { margin-top: 4px; font-size: 14px; color: var(--room-muted); }
+.room-receipt-empty, .room-receipt-hint { color: var(--room-muted); }
+.room-receipt-hint { flex-shrink: 1; margin-right: 6px; font-size: 13px; }
+.room-receipt-choose { min-width: 114px; flex-shrink: 0; }
+.room-receipt-row.is-complete .room-receipt-choose:disabled {
+    border-color: #637772;
+    background-color: #343f3d;
+    color: #c0cec5;
+    opacity: 1;
+}
+.room-receipt-footer {
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    margin-right: 8px;
+    padding-top: 11px;
+    border-top-width: 1px;
+    border-top-color: var(--room-line);
+}
+.room-receipt-footer .room-event-primary { min-width: 144px; min-height: 42px; flex-shrink: 0; }

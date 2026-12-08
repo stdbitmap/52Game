@@ -8,7 +8,7 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/RunDemo.unity
     guid: 89a8a00f06874aa9bab2407f87f05f32
-  - enabled: 1
+  - enabled: 0
     path: Assets/Scenes/BattleDemo.unity
     guid: bd751e376c84477da3934ed152e985ca
   - enabled: 1

@@ -1,0 +1,66 @@
+.story-playback {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    align-items: center;
+    justify-content: center;
+    background-color: #0d1517;
+    background-image: url("UiWash.png");
+    background-size: 100% 100%;
+    opacity: 1;
+    transition-property: opacity;
+    transition-duration: 245ms;
+    transition-timing-function: ease-in-out;
+}
+.story-playback.is-leaving { opacity: 0; }
+.story-playback-page {
+    width: 86%;
+    max-width: 810px;
+    max-height: 88%;
+    min-height: 0;
+    padding: 28px 31px 24px 31px;
+    border-width: 1px;
+    border-color: #6f6247;
+    background-color: #141d1e;
+    translate: 0 0;
+    transition-property: translate;
+    transition-duration: 245ms;
+    transition-timing-function: ease-in-out;
+}
+.story-playback.is-leaving .story-playback-page { translate: 0 -9px; }
+.story-playback-kicker, .story-playback-title, .story-playback-copy, .story-playback-hint {
+    margin: 0;
+    padding: 0;
+    white-space: normal;
+}
+.story-playback-kicker { color: #d2b675; font-size: 14px; }
+.story-playback-title { margin: 5px 0 18px 0; color: #f1e8d4; font-size: 36px; -unity-font-style: bold; }
+.story-playback-prose { height: 208px; min-height: 0; flex-shrink: 1; }
+.story-playback-copy { color: #e6e2d4; font-size: 19px; -unity-paragraph-spacing: 7px; }
+.story-playback-hint {
+    margin: 12px 6px 0 0;
+    padding: 5px 9px;
+    border-left-width: 2px;
+    border-left-color: #ac7969;
+    background-color: rgba(105, 68, 58, 0.24);
+    color: #cdaa9d;
+    font-size: 16px;
+    -unity-paragraph-spacing: 3px;
+}
+.story-playback-actions { flex-direction: row; align-items: center; flex-shrink: 0; min-height: 42px; margin-top: 12px; }
+.story-show-all {
+    min-width: 98px;
+    min-height: 36px;
+    padding: 5px 12px;
+    margin: 0 0 0 8px;
+    border-width: 1px;
+    border-color: #796b4d;
+    border-radius: 0;
+    background-color: #24312f;
+    color: #e6d9bb;
+    -unity-text-align: middle-center;
+}
+.story-playback .story-show-all { margin-left: 0; }
+.story-show-all:hover, .story-show-all:focus { border-color: #c5a66d; background-color: #354237; }

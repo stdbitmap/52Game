@@ -10,15 +10,15 @@
                 <ui:VisualElement class="mission-identity">
                     <ui:VisualElement class="mission-heading">
                         <ui:Label name="mission-floor" class="mission-floor" style="display: none;" />
-                        <ui:Label name="battle-title" text="收益挑战" class="screen-title" />
+                        <ui:Label name="battle-title" class="screen-title" />
                     </ui:VisualElement>
-                    <ui:VisualElement name="scenario-buttons" class="scenario-buttons" />
                 </ui:VisualElement>
 
                 <ui:VisualElement class="mission-status">
                     <ui:VisualElement class="round-block">
                         <ui:Label name="round" class="round-value" />
                         <ui:VisualElement name="round-steps" class="round-steps" />
+                        <ui:Label name="round-health" class="round-health" style="display: none;" />
                     </ui:VisualElement>
                     <ui:VisualElement class="score-block">
                         <ui:Label name="benefit-caption" class="benefit-caption" />
@@ -97,7 +97,7 @@
                 <ui:Button name="inspect-draw-order" text="查看抽牌顺序（1 Insight）" class="battle-button inspect-draw-order" style="display: none;" />
                 <ui:ScrollView name="pile-scroll" class="pile-scroll"
                                horizontal-scroller-visibility="Hidden" vertical-scroller-visibility="Auto">
-                    <ui:VisualElement name="pile-contents" />
+                    <ui:VisualElement name="pile-contents" class="card-browse-grid" />
                 </ui:ScrollView>
             </ui:VisualElement>
         </ui:VisualElement>

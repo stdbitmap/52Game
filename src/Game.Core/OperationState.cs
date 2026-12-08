@@ -23,6 +23,7 @@ namespace Game.Core
         public int Floor => CurrentRoom?.Floor ?? 0;
         public int Funds { get; private set; }
         public int Insight { get; private set; }
+        public long TotalBenefit { get; internal set; }
 
         internal void Visit(MapRoom room)
         {
@@ -43,6 +44,13 @@ namespace Game.Core
         internal void ChangeFunds(int delta)
         {
             Funds = (int)Math.Clamp((long)Funds + delta, 0, int.MaxValue);
+        }
+
+        internal int GainInsight(int amount)
+        {
+            int before = Insight;
+            Insight = (int)Math.Min((long)Insight + amount, int.MaxValue);
+            return Insight - before;
         }
     }
 }

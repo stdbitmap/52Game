@@ -16,13 +16,16 @@ namespace Game.Core
     /// <summary>地图中的一个房间，出边只通向下一层。</summary>
     public sealed class MapRoom
     {
-        internal MapRoom(int id, int floor, int column, MapRoomKind kind, List<int> nextRoomIds)
+        internal MapRoom(int id, int floor, int column, MapRoomKind kind, List<int> nextRoomIds,
+            float? horizontalPosition = null, RunLevelDefinition content = null)
         {
             Id = id;
             Floor = floor;
             Column = column;
             Kind = kind;
             NextRoomIds = new List<int>(nextRoomIds).AsReadOnly();
+            HorizontalPosition = horizontalPosition;
+            Content = content;
         }
 
         public int Id { get; }
@@ -30,12 +33,17 @@ namespace Game.Core
         public int Column { get; }
         public MapRoomKind Kind { get; }
         public IReadOnlyList<int> NextRoomIds { get; }
+        public float? HorizontalPosition { get; }
+        public RunLevelDefinition Content { get; }
     }
 
-    /// <summary>从第一层起点通向第二十五层首领的只读地图。</summary>
-    public sealed class RunMap
+    /// <summary>从起点通向首领的只读地图。</summary>
+    public sealed partial class RunMap
     {
+        // 25 层用于历史内容回放。现行剧本使用分期地图。
         public const int FloorCount = 25;
+        public const int PhasedFloorCount = 30;
+        public const int PhasedRareFloor = 16;
 
         private const int CenterColumn = 2;
         private readonly Dictionary<int, MapRoom> _rooms = new Dictionary<int, MapRoom>();
@@ -58,7 +66,9 @@ namespace Game.Core
         /// <summary>按房间 ID 查询。不存在时返回 null。</summary>
         public MapRoom GetRoom(int roomId) => _rooms.TryGetValue(roomId, out var room) ? room : null;
 
-        public static RunMap Generate(RunRandom random)
+        public static RunMap Generate(RunRandom random) => Generate(random, Array.Empty<RunLevelDefinition>(), compactRoutes: true);
+
+        internal static RunMap Generate(RunRandom random, IReadOnlyList<RunLevelDefinition> levels, bool compactRoutes)
         {
             if (random == null)
             {
@@ -70,7 +80,7 @@ namespace Game.Core
             int nextId = 1;
             for (int index = 0; index < FloorCount; index++)
             {
-                columnsByLayer[index] = CreateColumns(RoomKindAt(index + 1), random);
+                columnsByLayer[index] = CreateColumns(RoomKindAt(index + 1), random, compactRoutes);
                 firstIds[index] = nextId;
                 nextId += columnsByLayer[index].Length;
             }
@@ -88,14 +98,15 @@ namespace Game.Core
 
                 if (floor < FloorCount)
                 {
-                    ConnectLayers(exits, columnsByLayer[index + 1].Length, firstIds[index + 1], random);
+                    ConnectLayers(exits, columnsByLayer[index + 1].Length, firstIds[index + 1], random, compactRoutes);
                 }
 
                 var rooms = new MapRoom[columns.Length];
                 for (int position = 0; position < rooms.Length; position++)
                 {
-                    rooms[position] = new MapRoom(
-                        firstIds[index] + position, floor, columns[position], RoomKindAt(floor, position, random), exits[position]);
+                    // 剧本可指定每层事件类型，分岔与汇合仍由本局路线随机生成。
+                    MapRoomKind kind = levels.Count == 0 ? RoomKindAt(floor, position, random) : levels[index].Kind;
+                    rooms[position] = new MapRoom(firstIds[index] + position, floor, columns[position], kind, exits[position]);
                 }
                 layers[index] = Array.AsReadOnly(rooms);
             }
@@ -127,14 +138,14 @@ namespace Game.Core
             };
         }
 
-        private static int[] CreateColumns(MapRoomKind kind, RunRandom random)
+        private static int[] CreateColumns(MapRoomKind kind, RunRandom random, bool compactRoutes)
         {
             if (kind != MapRoomKind.Battle)
             {
                 return new[] { CenterColumn };
             }
 
-            int roomCount = 2 + random.Next(3);
+            int roomCount = 2 + random.Next(compactRoutes ? 2 : 3);
             var columns = new[] { 0, 1, 2, 3, 4 };
             random.Shuffle(columns);
             Array.Resize(ref columns, roomCount);
@@ -142,7 +153,7 @@ namespace Game.Core
             return columns;
         }
 
-        private static void ConnectLayers(List<int>[] exits, int nextRoomCount, int firstNextId, RunRandom random)
+        private static void ConnectLayers(List<int>[] exits, int nextRoomCount, int firstNextId, RunRandom random, bool compactRoutes)
         {
             int source = 0;
             int target = 0;
@@ -169,7 +180,9 @@ namespace Game.Core
                 else
                 {
                     // 只移动下一层索引为分岔，只移动当前层索引为合流，同时移动为直连。
-                    int step = random.Next(3);
+                    int step = compactRoutes
+                        ? CompactConnectionStep(lastSource - source, lastTarget - target, random)
+                        : random.Next(3);
                     if (step != 0)
                     {
                         source++;
@@ -180,6 +193,21 @@ namespace Game.Core
                     }
                 }
             }
+        }
+
+        private static int CompactConnectionStep(int sources, int targets, RunRandom random)
+        {
+            // 两层等宽时直连，只在房间数发生变化时增加必要的分岔或汇合。
+            if (sources < targets && random.Next(targets) < targets - sources)
+            {
+                return 0;
+            }
+            if (sources > targets && random.Next(sources) < sources - targets)
+            {
+                return 1;
+            }
+
+            return 2;
         }
     }
 }

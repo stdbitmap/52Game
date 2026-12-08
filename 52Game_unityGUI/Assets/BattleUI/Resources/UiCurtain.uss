@@ -1,0 +1,35 @@
+.scene-curtain {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    background-color: #080b0e;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: 165ms;
+    transition-timing-function: ease-in;
+}
+
+.scene-curtain.is-revealing {
+    transition-duration: 205ms;
+    transition-timing-function: ease-out;
+}
+
+.scene-curtain.is-covered { opacity: 1; }
+
+.scene-curtain-edge {
+    width: 26%;
+    max-width: 280px;
+    height: 1px;
+    background-color: #acb777;
+    opacity: 0.58;
+    scale: 1 1;
+    transition-property: opacity, scale;
+    transition-duration: 160ms;
+    transition-timing-function: ease-out;
+}
+
+.is-covered > .scene-curtain-edge { opacity: 0; scale: 0.35 1; }

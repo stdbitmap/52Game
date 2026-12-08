@@ -16,9 +16,17 @@ namespace Game.Core
         ChooseEvent
     }
 
+    public enum RunEndingGrade
+    {
+        None,
+        S,
+        A,
+        B
+    }
+
     public sealed class StarterSet
     {
-        public StarterSet(string name, IEnumerable<CardDefinition> cards)
+        public StarterSet(string name, IEnumerable<CardDefinition> cards, StoryChoice openingChoice = null)
         {
             if (string.IsNullOrWhiteSpace(name))
             {
@@ -38,35 +46,15 @@ namespace Game.Core
 
             Name = name;
             Cards = Array.AsReadOnly(definitions);
+            OpeningChoice = openingChoice;
         }
 
         public string Name { get; }
         public IReadOnlyList<CardDefinition> Cards { get; }
+        public StoryChoice OpeningChoice { get; }
     }
 
-    public sealed class FacilityDefinition
-    {
-        public FacilityDefinition(string id, string name)
-        {
-            if (string.IsNullOrWhiteSpace(id))
-            {
-                throw new ArgumentException("A facility needs an ID.", nameof(id));
-            }
-
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                throw new ArgumentException("A facility needs a name.", nameof(name));
-            }
-
-            Id = id;
-            Name = name;
-        }
-
-        public string Id { get; }
-        public string Name { get; }
-    }
-
-    /// <summary>一次奖励选项，由一张牌或一项设施组成。</summary>
+    /// <summary>奖励页上的一个行动选项，可取得卡牌、获得加成或移除一张牌。</summary>
     public sealed class RunReward
     {
         internal RunReward(CardDefinition card, string description)
@@ -75,20 +63,67 @@ namespace Game.Core
             Description = description;
         }
 
-        internal RunReward(FacilityDefinition facility, string description)
+        internal RunReward(FacilityDefinition facility, string description, string title = null, string outcome = null)
         {
             Facility = facility ?? throw new ArgumentNullException(nameof(facility));
             Description = description;
+            Title = title;
+            Outcome = outcome;
         }
 
+        internal RunReward(string title, string description, IEnumerable<CardDefinition> cardChoices, string outcome = null)
+        {
+            Title = title;
+            Description = description;
+            CardChoices = new List<CardDefinition>(cardChoices).AsReadOnly();
+            Outcome = outcome;
+        }
+
+        private RunReward(string title, string description, string outcome)
+        {
+            Title = title;
+            Description = description;
+            Outcome = outcome;
+            RemovesCard = true;
+        }
+
+        public static RunReward RemoveCard(string title, string description, string outcome = null) =>
+            new RunReward(title, description, outcome);
+
+        public string Title { get; }
         public CardDefinition Card { get; }
         public FacilityDefinition Facility { get; }
         public string Description { get; }
+        public string Outcome { get; }
+        public IReadOnlyList<CardDefinition> CardChoices { get; } = Array.Empty<CardDefinition>();
+        public bool RemovesCard { get; }
+        public bool RequiresCardSelection => RemovesCard || CardChoices.Count > 0;
     }
 
     /// <summary>剧本套装、奖励池和关卡参数，供多次开局共用。</summary>
     public sealed class RunDefinition
     {
+        // 既有存档通过事件与选项的顺序回放。演示剧本从相同顺序的模板加载文案。
+        public static IReadOnlyList<StoryDefinition> DefaultStories { get; } = Array.AsReadOnly(new[]
+        {
+            new StoryDefinition("临时补给", "一批备用物资送到了行动站。", new[]
+            {
+                new StoryChoice("转售物资", "跟在站外等候的回收商谈一谈。", 12,
+                    outcome: "回收商清点了物资，现场结清款项。行动小队调整了下一站的采购计划。"),
+                new StoryChoice("保留补给", "把未拆封的箱子交给行动小队。", 0,
+                    outcome: "队员拆箱完成清点，把一份可立即使用的行动方案装进随行档案。")
+            }, randomCardChoiceIndex: 1),
+            new StoryDefinition("合作邀约", "邻近的团队愿意提供报酬，也出售行动资料。", new[]
+            {
+                new StoryChoice("接受短期委托", "前往约定地点与联络员碰面。", 8,
+                    outcome: "双方完成了约定的工作，联络员送来剩余报酬。"),
+                new StoryChoice("购买行动资料", "查阅对方手中的研究记录。", -10,
+                    outcome: "对方交付了原始记录，你从里面整理出一条可用于下次挑战的办法。"),
+                new StoryChoice("离开", "继续原定行动。", 0,
+                    outcome: "你把联络方式留给队友，按原排期前往下一站。")
+            }, randomCardChoiceIndex: 1)
+        });
+
         public RunDefinition(
             ScenarioTerms scenario,
             IEnumerable<StarterSet> starterSets,
@@ -103,7 +138,23 @@ namespace Game.Core
             int cardsPerTurn = 5,
             int initialFunds = 100,
             int battleFailureCost = 20,
-            int initialInsight = 3)
+            int initialInsight = 3,
+            IEnumerable<StoryDefinition> stories = null,
+            IEnumerable<RunLevelDefinition> levels = null,
+            int contentRevision = 0,
+            long totalBenefitTarget = 0,
+            bool scaleChallengeTargets = false,
+            int cardRewardChoices = 2,
+            bool varyBattleTurns = false,
+            bool groupRewardOptions = false,
+            bool upgradeRepeatedBonuses = false,
+            bool chargeHealthEachTurn = false,
+            int openingTargetReduction = 0,
+            RunReward rareCardRemoval = null,
+            bool useRewardPackages = false,
+            RunRouteDefinition route = null,
+            bool manualPlans = false,
+            long partialBenefitTarget = 0)
         {
             Scenario = scenario ?? throw new ArgumentNullException(nameof(scenario));
             StarterSets = Copy(starterSets, nameof(starterSets));
@@ -111,10 +162,56 @@ namespace Game.Core
             RareCards = Copy(rareCards, nameof(rareCards));
             CommonFacilities = Copy(commonFacilities, nameof(commonFacilities));
             RareFacilities = Copy(rareFacilities, nameof(rareFacilities));
+            Stories = stories == null ? DefaultStories : Copy(stories, nameof(stories));
+            Levels = levels == null ? Array.Empty<RunLevelDefinition>() : Copy(levels, nameof(levels));
+            Route = route;
+            if (levels != null && (Levels.Count != RunMap.FloorCount || Levels[0].Kind != MapRoomKind.Start
+                || Levels[10].Kind != MapRoomKind.RareReward || Levels[RunMap.FloorCount - 1].Kind != MapRoomKind.Boss))
+            {
+                throw new ArgumentException("A fixed route needs 25 levels with its starter, rare reward and boss in their reserved positions.", nameof(levels));
+            }
+            if (contentRevision < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(contentRevision));
+            }
+            if (totalBenefitTarget < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(totalBenefitTarget));
+            }
+            if (partialBenefitTarget < 0 || (partialBenefitTarget != 0 && partialBenefitTarget >= totalBenefitTarget))
+            {
+                throw new ArgumentOutOfRangeException(nameof(partialBenefitTarget));
+            }
+            if (openingTargetReduction < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(openingTargetReduction));
+            }
+            if (rareCardRemoval != null && !rareCardRemoval.RemovesCard)
+            {
+                throw new ArgumentException("The removal reward must let the player remove a card.", nameof(rareCardRemoval));
+            }
+
+            ContentRevision = contentRevision;
+            TotalBenefitTarget = totalBenefitTarget;
+            PartialBenefitTarget = partialBenefitTarget;
+            ScaleChallengeTargets = scaleChallengeTargets;
+            CardRewardChoices = Positive(cardRewardChoices, nameof(cardRewardChoices));
+            VaryBattleTurns = varyBattleTurns;
+            GroupRewardOptions = groupRewardOptions;
+            UpgradeRepeatedBonuses = upgradeRepeatedBonuses;
+            ChargeHealthEachTurn = chargeHealthEachTurn;
+            OpeningTargetReduction = openingTargetReduction;
+            RareCardRemoval = rareCardRemoval;
+            UseRewardPackages = useRewardPackages;
+            ManualPlans = manualPlans;
 
             if (StarterSets.Count == 0)
             {
                 throw new ArgumentException("A run needs at least one starter set.", nameof(starterSets));
+            }
+            if (Stories.Count == 0)
+            {
+                throw new ArgumentException("A run needs at least one story for event rooms.", nameof(stories));
             }
 
             if (CommonCards.Count == 0 && CommonFacilities.Count == 0)
@@ -148,6 +245,10 @@ namespace Game.Core
         public IReadOnlyList<CardDefinition> RareCards { get; }
         public IReadOnlyList<FacilityDefinition> CommonFacilities { get; }
         public IReadOnlyList<FacilityDefinition> RareFacilities { get; }
+        public IReadOnlyList<StoryDefinition> Stories { get; }
+        public IReadOnlyList<RunLevelDefinition> Levels { get; }
+        public RunRouteDefinition Route { get; }
+        public int ContentRevision { get; }
         public int BattleTurnLimit { get; }
         public long BattleBenefitTarget { get; }
         public int BossTurnLimit { get; }
@@ -156,13 +257,100 @@ namespace Game.Core
         public int InitialFunds { get; }
         public int BattleFailureCost { get; }
         public int InitialInsight { get; }
+        public long TotalBenefitTarget { get; }
+        public long PartialBenefitTarget { get; }
+        internal bool ScaleChallengeTargets { get; }
+        internal int CardRewardChoices { get; }
+        internal bool VaryBattleTurns { get; }
+        internal bool GroupRewardOptions { get; }
+        internal bool UpgradeRepeatedBonuses { get; }
+        internal bool ChargeHealthEachTurn { get; }
+        private int OpeningTargetReduction { get; }
+        internal RunReward RareCardRemoval { get; }
+        internal bool UseRewardPackages { get; }
+        internal bool ManualPlans { get; }
 
-        internal ChallengeDefinition CreateEncounter(StarterSet starter, bool boss)
+        public RunDefinition WithRevisedLevels(IEnumerable<RunLevelDefinition> levels) =>
+            NextRevision(levels, UseRewardPackages);
+
+        public RunDefinition WithRewardPackages() => NextRevision(Levels.Count == 0 ? null : Levels, useRewardPackages: true);
+
+        public RunDefinition WithPhasedRoute(RunRouteDefinition route) =>
+            NextRevision(null, UseRewardPackages, goal: 1800, route: route ?? throw new ArgumentNullException(nameof(route)));
+
+        public RunDefinition WithRevisedRouteContent(IEnumerable<(RunLevelDefinition Room, RouteStage Stages)> rooms,
+            IEnumerable<StarterSet> starters)
         {
+            var route = new RunRouteDefinition(rooms, Route.OrdinaryTarget);
+            var stories = route.Rooms.Where(entry => entry.Room.Kind == MapRoomKind.Event).Select(entry => entry.Room.Story);
+            return NextRevision(null, UseRewardPackages, route: route, starterSets: starters, stories: stories);
+        }
+
+        public RunDefinition WithManualPlans(IEnumerable<FacilityDefinition> commonPlans, IEnumerable<FacilityDefinition> rarePlans,
+            RunRouteDefinition route) => NextRevision(null, useRewardPackages: true, route: route ?? throw new ArgumentNullException(nameof(route)),
+                commonFacilities: commonPlans, rareFacilities: rarePlans, manualPlans: true);
+
+        public RunDefinition WithRevisedCards(Func<CardDefinition, CardDefinition> revise)
+        {
+            StoryChoice ReviseChoice(StoryChoice choice) => choice?.Card == null ? choice : choice.WithCard(revise(choice.Card));
+            StoryDefinition ReviseStory(StoryDefinition story) => story.FixedCard == null
+                ? new StoryDefinition(story.Name, story.Description, story.Choices.Select(ReviseChoice), story.RandomCardChoiceIndex)
+                : StoryDefinition.WithFixedCard(story.Name, story.Description, revise(story.FixedCard), story.FixedOutcome);
+            RunLevelDefinition ReviseLevel(RunLevelDefinition room) => room.WithStory(ReviseStory(room.Story));
+
+            var route = Route == null ? null
+                : new RunRouteDefinition(Route.Rooms.Select(entry => (ReviseLevel(entry.Room), entry.Stages)), Route.OrdinaryTarget);
+            return NextRevision(Levels.Count == 0 ? null : Levels.Select(ReviseLevel), UseRewardPackages, route: route,
+                starterSets: StarterSets.Select(set => new StarterSet(set.Name, set.Cards.Select(revise), ReviseChoice(set.OpeningChoice))),
+                commonCards: CommonCards.Select(revise), rareCards: RareCards.Select(revise), stories: Stories.Select(ReviseStory));
+        }
+
+        private RunDefinition NextRevision(IEnumerable<RunLevelDefinition> levels, bool useRewardPackages,
+            long? goal = null, RunRouteDefinition route = null, IEnumerable<FacilityDefinition> commonFacilities = null,
+            IEnumerable<FacilityDefinition> rareFacilities = null, bool? manualPlans = null, IEnumerable<StarterSet> starterSets = null,
+            IEnumerable<CardDefinition> commonCards = null, IEnumerable<CardDefinition> rareCards = null,
+            IEnumerable<StoryDefinition> stories = null) => new RunDefinition(
+            Scenario, starterSets ?? StarterSets, commonCards ?? CommonCards, rareCards ?? RareCards,
+            commonFacilities ?? CommonFacilities, rareFacilities ?? RareFacilities,
+            battleTurnLimit: BattleTurnLimit, battleBenefitTarget: BattleBenefitTarget,
+            bossTurnLimit: BossTurnLimit, bossBenefitTarget: BossBenefitTarget, cardsPerTurn: CardsPerTurn,
+            initialFunds: InitialFunds, battleFailureCost: BattleFailureCost, initialInsight: InitialInsight,
+            stories: stories ?? Stories, levels: levels, contentRevision: ContentRevision + 1,
+            totalBenefitTarget: goal ?? TotalBenefitTarget, scaleChallengeTargets: ScaleChallengeTargets,
+            cardRewardChoices: CardRewardChoices, varyBattleTurns: VaryBattleTurns, groupRewardOptions: GroupRewardOptions,
+            upgradeRepeatedBonuses: UpgradeRepeatedBonuses, chargeHealthEachTurn: ChargeHealthEachTurn,
+            openingTargetReduction: OpeningTargetReduction, rareCardRemoval: RareCardRemoval,
+            useRewardPackages: useRewardPackages, route: route ?? Route, manualPlans: manualPlans ?? ManualPlans,
+            partialBenefitTarget: PartialBenefitTarget);
+
+        internal ChallengeDefinition CreateEncounter(StarterSet starter, MapRoom room, long seed)
+        {
+            bool boss = room.Kind == MapRoomKind.Boss;
+            int turnLimit = boss ? BossTurnLimit : BattleTurnLimit;
+            long target = boss ? BossBenefitTarget : BattleBenefitTarget;
+            int variation = 0;
+            if (ScaleChallengeTargets)
+            {
+                // 每个房间的波动由种子和房间编号决定，不消耗奖励和洗牌共用的随机序列。
+                variation = new RunRandom(unchecked(seed + 1_000_003L * room.Id)).Next(7) - 3;
+                target += 4 * (room.Floor - 2);
+            }
+            if (!boss && VaryBattleTurns)
+            {
+                // 短挑战按实际回合数折算目标，保留每回合难度随楼层上升的趋势。
+                target -= Math.Max(0, OpeningTargetReduction - 4 * (room.Floor - 2));
+                turnLimit = 1 + (room.Floor - 2) % Math.Min(4, BattleTurnLimit);
+                target = (target * turnLimit + BattleTurnLimit - 1) / BattleTurnLimit;
+            }
+            if (Levels.Count > 0)
+            {
+                target = Levels[room.Floor - 1].BenefitTarget ?? target;
+            }
+            target = room.Content?.BenefitTarget ?? (boss ? null : Route?.OrdinaryTarget?.Invoke(room.Floor, turnLimit)) ?? target;
             return new ChallengeDefinition(
                 Scenario,
-                boss ? BossTurnLimit : BattleTurnLimit,
-                boss ? BossBenefitTarget : BattleBenefitTarget,
+                turnLimit,
+                Math.Max(1, target + variation),
                 CardsPerTurn,
                 starter.Cards);
         }
@@ -202,18 +390,36 @@ namespace Game.Core
     /// <summary>一局内共用地图、随机数和运营状态的顺序流程。</summary>
     public sealed partial class RunSession
     {
+        private static readonly (string Title, string Description)[] CardRewardApproaches =
+        {
+            ("听取经验", "与参与者聊聊他们在现场用过的办法。"),
+            ("查阅记录", "翻查本次行动留下的资料与批注。"),
+            ("复盘做法", "和队员一起梳理哪些步骤值得沿用。")
+        };
+
         private readonly RunDefinition _definition;
         private readonly RunRandom _random;
+        private readonly bool _compactRoutes;
         private readonly List<FacilityDefinition> _facilities = new List<FacilityDefinition>();
         private readonly HashSet<int> _revealedOptions = new HashSet<int>();
+        private readonly HashSet<string> _storyFlags = new HashSet<string>(StringComparer.Ordinal);
         private StarterSet _chosenStarter;
         private BattleSession _rawBattle;
 
         public RunSession(RunDefinition definition, RunRandom random)
+            : this(definition, random, compactRoutes: true)
+        {
+        }
+
+        private RunSession(RunDefinition definition, RunRandom random, bool compactRoutes)
         {
             _definition = definition ?? throw new ArgumentNullException(nameof(definition));
             _random = random ?? throw new ArgumentNullException(nameof(random));
-            State = new OperationState(RunMap.Generate(_random), definition.InitialFunds, definition.InitialInsight);
+            _compactRoutes = compactRoutes;
+            var map = definition.Route == null
+                ? RunMap.Generate(_random, definition.Levels, _compactRoutes)
+                : RunMap.GeneratePhased(_random, definition.Route);
+            State = new OperationState(map, definition.InitialFunds, definition.InitialInsight);
             Facilities = _facilities.AsReadOnly();
         }
 
@@ -225,10 +431,63 @@ namespace Game.Core
         public RoomEvent ActiveEvent { get; private set; }
         public IReadOnlyList<StarterSet> StarterSets => _definition.StarterSets;
         public IReadOnlyList<RunReward> Rewards => (ActiveEvent as RewardRoomEvent)?.Options ?? Array.Empty<RunReward>();
+        public RunReward SelectedCardReward { get; private set; }
         public IReadOnlyList<FacilityDefinition> Facilities { get; }
+        public bool UpgradesRepeatedBonuses => _definition.UpgradeRepeatedBonuses;
+        public int GetFacilityLevel(string id) => _facilities.Count(bonus => bonus.Id == id);
         public PlayerDeck Deck => State.Deck;
         public IBattleSession Battle => (ActiveEvent as BattleRoomEvent)?.Battle;
+        public bool EncounterLossEndsRun => Phase == RunPhase.Encounter && Battle?.Snapshot.Phase == BattlePhase.Lost
+            && State.Funds <= (IsGradedFinalEncounter ? 0 : EncounterFailureCost);
         public ScenarioTerms Scenario => _definition.Scenario;
+        public int ContentRevision => _definition.ContentRevision;
+        public long TotalBenefitTarget => _definition.TotalBenefitTarget;
+        public bool ReachedTotalBenefitTarget => State.TotalBenefit >= TotalBenefitTarget;
+        public bool HasGradedEnding => _definition.PartialBenefitTarget > 0;
+        public bool IsGradedFinalEncounter => HasGradedEnding && Phase == RunPhase.Encounter
+            && CurrentRoom.Kind == MapRoomKind.Boss;
+        public RunEndingGrade EndingGrade => Phase != RunPhase.Won || !HasGradedEnding ? RunEndingGrade.None
+            : ReachedTotalBenefitTarget ? RunEndingGrade.S
+            : State.TotalBenefit >= _definition.PartialBenefitTarget ? RunEndingGrade.A : RunEndingGrade.B;
+        public RunLevelDefinition CurrentLevel => GetLevel(CurrentRoom);
+        public string CurrentBriefing => CurrentLevel is RunLevelDefinition level
+            ? ResolveStoryText(level.Story.Description, level.ConditionalBriefing) : null;
+
+        public bool HasStoryFlag(string flag) => _storyFlags.Contains(flag);
+
+        private string ResolveStoryText(string text, (string RequiredFlag, string Text)? conditionalText)
+        {
+            if (conditionalText is not { } detail || !HasStoryFlag(detail.RequiredFlag))
+                return text;
+
+            return string.IsNullOrEmpty(text) ? detail.Text : $"{text}\n\n{detail.Text}";
+        }
+
+        private void ApplyStoryFlags(StoryChoice choice)
+        {
+            if (choice?.RemovedStoryFlag != null)
+            {
+                _storyFlags.Remove(choice.RemovedStoryFlag);
+            }
+            if (choice?.StoryFlag != null)
+            {
+                _storyFlags.Add(choice.StoryFlag);
+            }
+        }
+
+        public RunLevelDefinition GetLevel(MapRoom room) => room == null ? null : room.Content ?? GetLevel(room.Floor);
+
+        public RunLevelDefinition GetLevel(int floor) => floor >= 1 && floor <= _definition.Levels.Count
+            ? _definition.Levels[floor - 1] : null;
+
+        public int GetTurnHealthCost(int turn) => !_definition.ChargeHealthEachTurn || turn < 1 ? 0
+            : (int)Math.Min(int.MaxValue, (long)turn + (turn == 1 ? BonusTotal(FacilityEffect.FirstTurnHealthCost) : 0));
+
+        private bool PayTurnHealth(int turn)
+        {
+            State.ChangeFunds(-GetTurnHealthCost(turn));
+            return State.Funds > 0;
+        }
 
         partial void Record(RunActionKind kind, int value, int slotIndex);
 
@@ -240,7 +499,9 @@ namespace Game.Core
                     : CurrentRoom.NextRoomIds.Contains(roomId));
         }
 
-        public bool EnterRoom(int roomId)
+        public bool EnterRoom(int roomId) => EnterRoom(roomId, useHandLimit: true);
+
+        private bool EnterRoom(int roomId, bool useHandLimit)
         {
             if (!CanEnter(roomId))
             {
@@ -258,13 +519,24 @@ namespace Game.Core
                     OfferRewards(room, room.Kind == MapRoomKind.RareReward);
                     break;
                 case MapRoomKind.Event:
-                    ActiveEvent = CreateStory(room);
+                    var story = CreateStory(room);
+                    if (story.FixedCard != null && !UsesRewardPackages)
+                    {
+                        Deck.Add(story.FixedCard);
+                    }
+                    ActiveEvent = story;
                     Phase = RunPhase.ChooseEvent;
                     break;
                 case MapRoomKind.Battle:
                 case MapRoomKind.Boss:
-                    var challenge = _definition.CreateEncounter(_chosenStarter, room.Kind == MapRoomKind.Boss);
-                    _rawBattle = new BattleSession(challenge, _random, Deck);
+                    var challenge = _definition.CreateEncounter(_chosenStarter, room, Seed);
+                    _rawBattle = new BattleSession(challenge, _random, Deck, useHandLimit,
+                        openingBenefit: BonusTotal(FacilityEffect.OpeningBenefit),
+                        openingDraw: BonusTotal(FacilityEffect.OpeningDraw),
+                        extraQueueSlots: BonusTotal(FacilityEffect.QueueCapacity),
+                        turnBenefit: BonusTotal(FacilityEffect.TurnBenefit),
+                        payTurnHealth: _definition.ChargeHealthEachTurn ? PayTurnHealth : null,
+                        laterDraw: BonusTotal(FacilityEffect.LaterTurnDraw));
                     ActiveEvent = new BattleRoomEvent(room, TrackBattle(_rawBattle));
                     Phase = RunPhase.Encounter;
                     break;
@@ -273,25 +545,52 @@ namespace Game.Core
             }
 
             State.Visit(room);
-            Record(RunActionKind.EnterRoom, roomId, 0);
-            MarkRoomBoundary();
+            if (UsesRewardPackages && Phase != RunPhase.Encounter)
+            {
+                PrepareRewardPackages();
+            }
+            int roomRule = Phase == RunPhase.Encounter && useHandLimit ? HandLimitRoomRule : 0;
+            if (room.Kind == MapRoomKind.Start && _compactRoutes)
+            {
+                roomRule = CompactRouteRoomRule;
+            }
+            Record(RunActionKind.EnterRoom, roomId, roomRule);
+            MarkCheckpoint();
             return true;
         }
 
-        public bool ChooseStarter(int index)
+        public bool ChooseStarter(int index) => ChooseStarter(index, out _);
+
+        public bool ChooseStarter(int index, out RoomChoiceResult result)
         {
-            if (Phase != RunPhase.ChooseStarter || index < 0 || index >= StarterSets.Count)
+            result = null;
+            if (UsesRewardPackages || Phase != RunPhase.ChooseStarter || index < 0 || index >= StarterSets.Count)
             {
                 return false;
             }
 
             _chosenStarter = StarterSets[index];
             State.Deck = new PlayerDeck(_chosenStarter.Cards);
+            if (_chosenStarter.OpeningChoice is StoryChoice opening)
+            {
+                result = new RoomChoiceResult(_chosenStarter.Name, 0, null, null,
+                    outcome: ResolveStoryText(opening.Outcome, opening.ConditionalOutcome), starter: _chosenStarter);
+                ApplyStoryFlags(opening);
+            }
             CloseRoom(RunActionKind.ChooseStarter, index);
             return true;
         }
 
         public bool CompleteEncounter() => CompleteEncounter(offerBossReward: true);
+
+        private int EncounterFailureCost => CurrentRoom.Kind == MapRoomKind.Boss
+            ? State.Funds : Math.Max(0, _definition.BattleFailureCost - BonusTotal(FacilityEffect.LossProtection));
+
+        private int BonusTotal(FacilityEffect effect) =>
+            (int)Math.Clamp(_facilities.Sum(bonus => bonus.AmountFor(effect)), int.MinValue, int.MaxValue);
+
+        private bool CanClaim(FacilityDefinition bonus) => UpgradesRepeatedBonuses || bonus.Effect == FacilityEffect.None
+            || !_facilities.Exists(owned => owned.Id == bonus.Id);
 
         private bool CompleteEncounter(bool offerBossReward)
         {
@@ -300,12 +599,19 @@ namespace Game.Core
                 return false;
             }
 
-            var result = Battle.Snapshot.Phase;
+            var snapshot = Battle.Snapshot;
+            var result = snapshot.Phase;
+            State.TotalBenefit += snapshot.Benefit;
+            bool finishedEarly = _rawBattle.FinishedEarly;
             _rawBattle = null;
             bool isBoss = CurrentRoom.Kind == MapRoomKind.Boss;
-            if (result == BattlePhase.Lost)
+            if (IsGradedFinalEncounter)
             {
-                State.ChangeFunds(isBoss ? -State.Funds : -_definition.BattleFailureCost);
+                CloseRoom(RunActionKind.CompleteEncounter, 0, RunPhase.Won);
+            }
+            else if (result == BattlePhase.Lost)
+            {
+                State.ChangeFunds(-EncounterFailureCost);
                 CloseRoom(RunActionKind.CompleteEncounter, 0);
             }
             else if (isBoss && !offerBossReward)
@@ -315,9 +621,20 @@ namespace Game.Core
             }
             else
             {
-                // 胜利后仍在战斗房间选择奖励。普通奖励可跳过，Boss 的稀有奖励领取后才算通关。
-                OfferRewards(CurrentRoom, rare: isBoss);
+                int recovery = Math.Min(BonusTotal(FacilityEffect.VictoryRecovery),
+                    Math.Max(0, _definition.InitialFunds - State.Funds));
+                if (!UsesRewardPackages)
+                {
+                    State.ChangeFunds(recovery);
+                }
+                // 胜利后仍在同一节点领奖。领取或跳过时生成离房存档，Boss 奖励须领取后才算通关。
+                OfferRewards(CurrentRoom, rare: isBoss, includeBonus: !_definition.GroupRewardOptions || isBoss || finishedEarly);
                 Record(isBoss ? RunActionKind.OfferBossReward : RunActionKind.CompleteEncounter, 0, 0);
+                if (UsesRewardPackages)
+                {
+                    PrepareRewardPackages(recovery);
+                    MarkCheckpoint();
+                }
             }
 
             return true;
@@ -329,36 +646,122 @@ namespace Game.Core
         public bool ChooseReward(int index, out RoomChoiceResult result)
         {
             result = null;
-            if (Phase != RunPhase.ChooseReward || index < 0 || index >= Rewards.Count)
+            if (!CanChooseReward(index) || Rewards[index].RequiresCardSelection)
             {
                 return false;
             }
 
             var reward = Rewards[index];
-            if (reward.Card != null)
-            {
-                Deck.Add(reward.Card);
-            }
-            else
-            {
-                _facilities.Add(reward.Facility);
-            }
-
-            result = new RoomChoiceResult(reward.Card?.Name ?? reward.Facility.Name, 0, reward.Card, reward.Facility);
-            var nextPhase = CurrentRoom.Kind == MapRoomKind.Boss ? RunPhase.Won : RunPhase.Map;
-            CloseRoom(RunActionKind.ChooseReward, index, nextPhase);
+            result = GrantReward(reward.Card, reward.Facility, reward.Title);
+            CloseRewardRoom(RunActionKind.ChooseReward, index);
             return true;
         }
 
-        public bool SkipReward()
+        public bool BeginCardReward(int index)
         {
-            if (!(ActiveEvent is RewardRoomEvent reward) || reward.IsRare)
+            if (!CanChooseReward(index) || !Rewards[index].RequiresCardSelection)
             {
                 return false;
             }
 
-            CloseRoom(RunActionKind.SkipReward, 0);
+            SelectedCardReward = Rewards[index];
+            Record(RunActionKind.BeginCardReward, index, 0);
+            MarkCheckpoint();
             return true;
+        }
+
+        public bool ChooseCardReward(int index, out RoomChoiceResult result)
+        {
+            result = null;
+            if (SelectedCardReward == null || index < 0 || index >= SelectedCardReward.CardChoices.Count)
+            {
+                return false;
+            }
+
+            result = GrantReward(SelectedCardReward.CardChoices[index], null, SelectedCardReward.Title);
+            CloseRewardRoom(RunActionKind.ChooseCardReward, index);
+            return true;
+        }
+
+        public bool RemoveRewardCard(int instanceId, out RoomChoiceResult result)
+        {
+            result = null;
+            var reward = SelectedCardReward;
+            if (reward?.RemovesCard != true || Deck.Cards.Count <= 1)
+            {
+                return false;
+            }
+
+            var card = Deck.Cards.FirstOrDefault(candidate => candidate.InstanceId == instanceId);
+            if (card == null)
+            {
+                return false;
+            }
+
+            Deck.Remove(card);
+            string decision = $"你选择了「{reward.Title}」。「{card.Definition.Name}」从后续行动清单上划去。";
+            result = new RoomChoiceResult(reward.Title, 0, null, null, outcome: RewardOutcome(decision),
+                removedCard: card.Definition);
+            CloseRewardRoom(RunActionKind.RemoveRewardCard, instanceId);
+            return true;
+        }
+
+        private bool CanChooseReward(int index) => !UsesRewardPackages && Phase == RunPhase.ChooseReward && SelectedCardReward == null
+            && index >= 0 && index < Rewards.Count;
+
+        private RoomChoiceResult GrantReward(CardDefinition card, FacilityDefinition facility, string activity)
+        {
+            if (card != null)
+            {
+                Deck.Add(card);
+            }
+            else
+            {
+                _facilities.Add(facility);
+            }
+
+            string rewardName = card?.Name ?? facility.Name;
+            string decision = card != null
+                ? $"你把「{rewardName}」写入下一阶段的行动方案。"
+                : $"你与参与者约定继续推进「{rewardName}」，将它列入后续行动的常规安排。";
+            if (activity != null)
+            {
+                decision = $"你选择了「{activity}」。{decision}";
+            }
+            return new RoomChoiceResult(rewardName, 0, card, facility, outcome: RewardOutcome(decision),
+                facilityLevel: facility == null ? 0 : GetFacilityLevel(facility.Id));
+        }
+
+        private void CloseRewardRoom(RunActionKind action, int index) =>
+            CloseRoom(action, index, CurrentRoom.Kind == MapRoomKind.Boss ? RunPhase.Won : RunPhase.Map);
+
+        public bool SkipReward() => SkipReward(out _);
+
+        public bool SkipReward(out RoomChoiceResult result)
+        {
+            result = null;
+            if (UsesRewardPackages || SelectedCardReward != null || !(ActiveEvent is RewardRoomEvent reward)
+                || (reward.IsRare && reward.Options.Count > 0))
+            {
+                return false;
+            }
+
+            result = new RoomChoiceResult("整理完毕", 0, null, null,
+                outcome: RewardOutcome("你整理好本次记录，带着现有的计划继续前进。"));
+            CloseRewardRoom(RunActionKind.SkipReward, 0);
+            return true;
+        }
+
+        private string RewardOutcome(string decision)
+        {
+            string aftermath = CurrentLevel?.Aftermath;
+            if (string.IsNullOrWhiteSpace(aftermath))
+            {
+                aftermath = CurrentRoom.Kind is MapRoomKind.Battle or MapRoomKind.Boss
+                    ? "挑战结项后，参与人员把经验和后续建议整理成一份记录。"
+                    : "你核对了这一站交来的材料，并与现场联络人确认下一步安排。";
+            }
+            return string.IsNullOrWhiteSpace(decision) ? aftermath : $"{aftermath}\n\n{decision}";
         }
 
         public bool ChooseEvent(int index) => ChooseEvent(index, out _);
@@ -367,7 +770,23 @@ namespace Game.Core
         public bool ChooseEvent(int index, out RoomChoiceResult result)
         {
             result = null;
-            if (!(ActiveEvent is StoryRoomEvent story) || index < 0 || index >= story.Choices.Count)
+            if (UsesRewardPackages || !(ActiveEvent is StoryRoomEvent story))
+            {
+                return false;
+            }
+
+            if (story.FixedCard != null)
+            {
+                if (index != 0)
+                {
+                    return false;
+                }
+                // 固定牌已经在进入时加入牌组，确认只关闭房间。
+                result = new RoomChoiceResult(story.Name, 0, story.FixedCard, null, outcome: story.FixedOutcome);
+                CloseRoom(RunActionKind.ChooseEvent, index);
+                return true;
+            }
+            if (index < 0 || index >= story.Choices.Count)
             {
                 return false;
             }
@@ -379,8 +798,20 @@ namespace Game.Core
             {
                 Deck.Add(choice.Card);
             }
+            var facility = choice.Facility;
+            if (facility != null && CanClaim(facility))
+            {
+                _facilities.Add(facility);
+            }
+            else
+            {
+                facility = null;
+            }
 
-            result = new RoomChoiceResult(choice.Name, State.Funds - fundsBefore, choice.Card, null);
+            int insightGain = State.GainInsight(choice.InsightGain);
+            result = new RoomChoiceResult(choice.Name, State.Funds - fundsBefore, choice.Card, facility, insightGain,
+                ResolveStoryText(choice.Outcome, choice.ConditionalOutcome), facilityLevel: facility == null ? 0 : GetFacilityLevel(facility.Id));
+            ApplyStoryFlags(choice);
             CloseRoom(RunActionKind.ChooseEvent, index);
             return true;
         }
@@ -389,19 +820,24 @@ namespace Game.Core
 
         public bool RevealOption(int index)
         {
-            int optionCount = ActiveEvent switch
+            int optionCount = UsesRewardPackages ? RewardPackages.Count : ActiveEvent switch
             {
                 RewardRoomEvent reward => reward.Options.Count,
                 StoryRoomEvent story => story.Choices.Count,
                 _ => 0
             };
-            if (index < 0 || index >= optionCount || _revealedOptions.Contains(index) || !State.TrySpendInsight())
+            if (ActiveRewardReceipt != null || SelectedCardReward != null || index < 0 || index >= optionCount
+                || _revealedOptions.Contains(index) || !State.TrySpendInsight())
             {
                 return false;
             }
 
             _revealedOptions.Add(index);
             Record(RunActionKind.RevealOption, index, 0);
+            if (UsesRewardPackages)
+            {
+                MarkCheckpoint();
+            }
             return true;
         }
 
@@ -409,7 +845,7 @@ namespace Game.Core
         {
             drawOrder = Array.Empty<CardDefinition>();
             if (Phase != RunPhase.Encounter || Battle.Snapshot.Phase != BattlePhase.Planning
-                || Battle.Snapshot.DrawCount == 0 || !State.TrySpendInsight())
+                || Battle.Snapshot.PendingCardChoice != null || Battle.Snapshot.DrawCount == 0 || !State.TrySpendInsight())
             {
                 return false;
             }
@@ -419,69 +855,106 @@ namespace Game.Core
             return true;
         }
 
-        private void OfferRewards(MapRoom room, bool rare)
+        private void OfferRewards(MapRoom room, bool rare, bool includeBonus = true)
         {
             var cards = new List<CardDefinition>(rare ? _definition.RareCards : _definition.CommonCards);
-            var facilities = rare ? _definition.RareFacilities : _definition.CommonFacilities;
-            var offered = new List<RunReward>(3);
+            var level = GetLevel(room);
+            var facilities = (rare ? _definition.RareFacilities : _definition.CommonFacilities)
+                .Where(facility => CanClaim(facility) && (facility.RewardTopic == null || facility.RewardTopic == level?.Topic))
+                .ToList();
+            int cardChoices = _definition.CardRewardChoices;
+            var offered = new List<RunReward>();
+            var actionNames = level?.RewardActionNames;
 
-            // 两张卡从同一个奖励池中无放回抽取，再从对应设施池抽取一项。
-            for (int i = 0; i < 2 && cards.Count > 0; i++)
+            if (_definition.GroupRewardOptions)
             {
-                int chosen = _random.Next(cards.Count);
-                string hint = i == 0
-                    ? "一份夹在档案中的行动草案。"
-                    : "一张折起来的行动便笺。";
-                offered.Add(new RunReward(cards[chosen], hint));
-                cards.RemoveAt(chosen);
+                AddCardRewardOptions(cards, cardChoices, offered, level);
+            }
+            else
+            {
+                // 旧存档保留逐张抽取的随机顺序及奖励索引。
+                for (int i = 0; i < cardChoices && cards.Count > 0; i++)
+                {
+                    int chosen = _random.Next(cards.Count);
+                    string hint = cardChoices > 2 ? cards[chosen].Name : i == 0
+                        ? "一份夹在档案中的行动草案。" : "一张折起来的行动便笺。";
+                    offered.Add(new RunReward(cards[chosen], hint));
+                    cards.RemoveAt(chosen);
+                }
             }
 
-            if (facilities.Count > 0)
+            var removal = room.Kind == MapRoomKind.RareReward && Deck.Cards.Count > 1 ? _definition.RareCardRemoval : null;
+            int bonusCount = facilities.Count + (removal == null ? 0 : 1);
+            if (includeBonus && bonusCount > 0)
             {
-                offered.Add(new RunReward(facilities[_random.Next(facilities.Count)], "一份装在信封里的建设申请。"));
+                int bonusIndex = _random.Next(bonusCount);
+                if (bonusIndex == facilities.Count)
+                {
+                    offered.Add(removal);
+                }
+                else
+                {
+                    var facility = facilities[bonusIndex];
+                    bool hasWrittenAction = actionNames?.Count > CardRewardApproaches.Length;
+                    var details = RewardActionDetailsAt(level, CardRewardApproaches.Length);
+                    offered.Add(_definition.GroupRewardOptions
+                        ? new RunReward(facility, details.Description ?? (hasWrittenAction ? null : "与联络人讨论下一阶段的协作。"),
+                            hasWrittenAction ? actionNames[CardRewardApproaches.Length] : "商议后续安排", details.Outcome)
+                        : new RunReward(facility, "一份装在信封里的建设申请。"));
+                }
             }
 
-            ActiveEvent = new RewardRoomEvent(room, offered, rare);
+            ActiveEvent = new RewardRoomEvent(room, offered, rare, showCardChoices: cardChoices > 2 && !_definition.GroupRewardOptions);
             Phase = RunPhase.ChooseReward;
         }
+
+        private void AddCardRewardOptions(List<CardDefinition> cards, int choicesPerOption, List<RunReward> offered,
+            RunLevelDefinition level)
+        {
+            var candidates = cards.GroupBy(card => card.Id, StringComparer.Ordinal).Select(group => group.First()).ToList();
+            _random.Shuffle(candidates);
+            if (level?.PreferredRewardCards.Count > 0)
+            {
+                var preferred = new HashSet<string>(level.PreferredRewardCards, StringComparer.Ordinal);
+                candidates = candidates.OrderByDescending(card => preferred.Contains(card.Id)).ToList();
+            }
+            var actionNames = level?.RewardActionNames;
+            int size = Math.Min(choicesPerOption, candidates.Count);
+            for (int option = 0; option < CardRewardApproaches.Length && option * size < candidates.Count; option++)
+            {
+                // 先为每组选不同的牌，最后一组不足时从已抽过的牌中补足。
+                int offset = option * size;
+                var choices = Enumerable.Range(0, size).Select(index => candidates[(offset + index) % candidates.Count]);
+                var approach = CardRewardApproaches[option];
+                bool hasWrittenAction = actionNames?.Count > option;
+                var details = RewardActionDetailsAt(level, option);
+                offered.Add(new RunReward(hasWrittenAction ? actionNames[option] : approach.Title,
+                    details.Description ?? (hasWrittenAction ? null : approach.Description), choices, details.Outcome));
+            }
+        }
+
+        private static (string Description, string Outcome) RewardActionDetailsAt(RunLevelDefinition level, int index) =>
+            level != null && index < level.RewardActionDetails.Count ? level.RewardActionDetails[index] : default;
 
         private StoryRoomEvent CreateStory(MapRoom room)
         {
             var cards = _definition.CommonCards;
-            int story = _random.Next(2);
-            var card = cards.Count == 0 ? null : cards[_random.Next(cards.Count)];
-            if (story == 0)
-            {
-                return new StoryRoomEvent(
-                    room, "临时补给", "一批备用物资送到了行动站。",
-                    new StoryChoice("转售物资", "跟在站外等候的回收商谈一谈。", 12),
-                    CardChoice("保留补给", "把未拆封的箱子交给行动小队。", 0, card));
-            }
-
-            return new StoryRoomEvent(
-                room, "合作邀约", "邻近的团队愿意提供报酬，也出售行动资料。",
-                new StoryChoice("接受短期委托", "前往约定地点与联络员碰面。", 8),
-                CardChoice("购买行动资料", "查阅对方手中的研究记录。", -10, card),
-                new StoryChoice("离开", "继续原定行动。", 0));
-        }
-
-        private static StoryChoice CardChoice(string name, string description, int fundsDelta, CardDefinition card)
-        {
-            if (card == null)
-            {
-                return new StoryChoice("继续行动", "沿原定路线前进。", 0);
-            }
-
-            return new StoryChoice(name, description, fundsDelta, card);
+            // 固定关卡使用自己的事件模板。随机事件仍先抽事件，再按选项配置抽牌。
+            var story = GetLevel(room)?.Story ?? _definition.Stories[_random.Next(_definition.Stories.Count)];
+            var card = story.RandomCardChoiceIndex < 0 || cards.Count == 0 ? null : cards[_random.Next(cards.Count)];
+            return story.CreateRoom(room, card);
         }
 
         private void CloseRoom(RunActionKind action, int value, RunPhase nextPhase = RunPhase.Map)
         {
             ActiveEvent = null;
+            SelectedCardReward = null;
+            ActiveRewardReceipt = null;
+            RewardPackages = Array.Empty<RewardPackage>();
             _revealedOptions.Clear();
             Phase = State.Funds == 0 ? RunPhase.Lost : nextPhase;
             Record(action, value, 0);
-            MarkRoomBoundary();
+            MarkCheckpoint();
         }
     }
 }

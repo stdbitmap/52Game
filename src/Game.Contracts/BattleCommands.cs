@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Game.Contracts
 {
@@ -53,7 +54,7 @@ namespace Game.Contracts
 
     /// <summary>
     /// 一次性结算所有已入队的卡牌，然后开始下一回合或判定挑战结果。
-    /// 界面可按结果快照中的 <see cref="BattleSnapshot.LastResolutions"/> 播放逐卡反馈。
+    /// 界面可按 <see cref="BattleResult.SettlementSteps"/> 播放逐步反馈。
     /// </summary>
     public sealed class EndTurn : BattleCommand
     {
@@ -62,6 +63,17 @@ namespace Game.Contracts
     /// <summary>在规划阶段达成收益目标且待结算队列为空时，可以提前结束挑战并获胜。</summary>
     public sealed class FinishChallenge : BattleCommand
     {
+    }
+
+    /// <summary>从待处理的效果中选择一张牌。编号 0 跳过该次移牌。</summary>
+    public sealed class ChooseBattleCard : BattleCommand
+    {
+        public ChooseBattleCard(int instanceId)
+        {
+            InstanceId = instanceId;
+        }
+
+        public int InstanceId { get; }
     }
 
     /// <summary>命令的拒绝原因。界面可用它显示提示并按结果快照重新同步。</summary>
@@ -77,20 +89,27 @@ namespace Game.Contracts
         CardUnavailable,
         TargetNotMet,
         QueueNotEmpty,
-        CardRequiresFinalTurn
+        CardRequiresFinalTurn,
+        HandFull,
+        CurseCannotBePlayed,
+        CardChoiceRequired,
+        InvalidCardChoice
     }
 
     /// <summary>一次同步命令的接受状态、拒绝原因和提交后的会话快照。</summary>
     public sealed class BattleResult
     {
-        public BattleResult(BattleError error, BattleSnapshot snapshot)
+        public BattleResult(BattleError error, BattleSnapshot snapshot, IEnumerable<BattleSettlementStep> settlementSteps = null)
         {
             Error = error;
             Snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
+            SettlementSteps = settlementSteps == null ? Array.Empty<BattleSettlementStep>()
+                : new List<BattleSettlementStep>(settlementSteps).AsReadOnly();
         }
 
         public bool Accepted => Error == BattleError.None;
         public BattleError Error { get; }
         public BattleSnapshot Snapshot { get; }
+        public IReadOnlyList<BattleSettlementStep> SettlementSteps { get; }
     }
 }

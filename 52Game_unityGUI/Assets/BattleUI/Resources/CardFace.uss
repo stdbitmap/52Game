@@ -1,0 +1,91 @@
+.card-illustration {
+    flex-shrink: 0;
+    min-width: 0;
+}
+
+.card-illustration-opening {
+    background-color: #262e2c;
+    overflow: hidden;
+}
+
+.card-illustration-image {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+}
+
+.card-illustration-title {
+    margin: 0;
+    padding: 0;
+    color: #ffffff;
+    white-space: nowrap;
+    overflow: hidden;
+    -unity-font-style: normal;
+    -unity-text-outline-color: #1b201b;
+    -unity-text-outline-width: 1px;
+    -unity-text-align: middle-center;
+}
+
+.card-copy {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.card-description {
+    flex-basis: 0;
+    flex-grow: 1;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    white-space: normal;
+    overflow: hidden;
+    -unity-text-align: middle-center;
+}
+
+.card-browse-grid {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    padding: 4px 2px 0;
+}
+
+.card-browse-tile {
+    flex-shrink: 0;
+    width: 174px;
+    max-width: 100%;
+    margin: 0 7px 12px 7px;
+}
+
+.card-browse-face {
+    width: 100%;
+    height: 261px;
+    padding: 8px;
+    background-color: #303936;
+    border-radius: 5px;
+}
+
+.card-browse-face.has-scenario-frame { background-color: transparent; }
+.card-browse-face .scenario-card-backing { background-color: #282f2c; }
+.card-browse-body { margin: 2px 8px 12% 8px; padding: 3px 5px 2px; }
+.card-browse-effect { color: #fff; }
+.card-browse-tags {
+    margin: 0 0 2px 0;
+    padding: 0;
+    color: #fff;
+    white-space: normal;
+    -unity-font-style: bold;
+}
+.card-browse-tags.is-rare { color: #f4cf8d; }
+
+.card-browse-caption {
+    margin: 0;
+    padding: 2px 0 0;
+    color: #425c3a;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}

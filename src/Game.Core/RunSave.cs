@@ -21,7 +21,14 @@ namespace Game.Core
         FinishChallenge = 10,
         RevealOption = 11,
         InspectDrawPile = 12,
-        OfferBossReward = 13
+        OfferBossReward = 13,
+        BeginCardReward = 14,
+        ChooseCardReward = 15,
+        RemoveRewardCard = 16,
+        SelectRewardPackage = 17,
+        ResolveRewardItem = 18,
+        FinishRewardPackage = 19,
+        ChooseBattleCard = 20
     }
 
     internal readonly struct RunAction
@@ -41,25 +48,43 @@ namespace Game.Core
     /// <summary>一次房间进出时点的存档。后续操作不会改动已取得的存档。</summary>
     public sealed class RunSaveData
     {
-        internal RunSaveData(string scenarioId, long seed, IEnumerable<RunAction> actions)
+        internal RunSaveData(string scenarioId, long seed, IEnumerable<RunAction> actions, int contentRevision = 0,
+            IEnumerable<int> seenBriefings = null)
         {
             ScenarioId = scenarioId;
             Seed = seed;
+            ContentRevision = contentRevision;
             Actions = new List<RunAction>(actions).AsReadOnly();
+            SeenBriefings = seenBriefings == null ? Array.Empty<int>() : new List<int>(seenBriefings).AsReadOnly();
+        }
+
+        private RunSaveData(RunSaveData checkpoint, IEnumerable<int> seenBriefings)
+        {
+            ScenarioId = checkpoint.ScenarioId;
+            Seed = checkpoint.Seed;
+            ContentRevision = checkpoint.ContentRevision;
+            Actions = checkpoint.Actions;
+            SeenBriefings = new List<int>(seenBriefings).AsReadOnly();
         }
 
         public string ScenarioId { get; }
         public long Seed { get; }
+        public int ContentRevision { get; }
         public int ActionCount => Actions.Count;
 
         internal IReadOnlyList<RunAction> Actions { get; }
+        internal IReadOnlyList<int> SeenBriefings { get; }
+        internal RunSaveData WithSeenBriefings(IEnumerable<int> seenBriefings) => new RunSaveData(this, seenBriefings);
     }
 
     /// <summary>读写单份房间检查点。流的生命周期由调用方管理。</summary>
     public static class RunSaveFile
     {
         private const uint Magic = 0x53323547; // G52S in little-endian byte order.
-        private const ushort Version = 1;
+        private const ushort OriginalVersion = 1;
+        private const ushort ContentRevisionVersion = 2;
+        private const ushort SeenBriefingsVersion = 3;
+        private const int MaxSeenBriefings = RunMap.PhasedFloorCount * 8;
         private static readonly Encoding FileEncoding = new UTF8Encoding(false, true);
 
         public static void Write(Stream stream, RunSaveData checkpoint)
@@ -76,15 +101,27 @@ namespace Game.Core
 
             using var writer = new BinaryWriter(stream, FileEncoding, leaveOpen: true);
             writer.Write(Magic);
-            writer.Write(Version);
+            ushort version = checkpoint.SeenBriefings.Count > 0 ? SeenBriefingsVersion
+                : checkpoint.ContentRevision == 0 ? OriginalVersion : ContentRevisionVersion;
+            writer.Write(version);
             writer.Write(checkpoint.ScenarioId);
             writer.Write(checkpoint.Seed);
+            if (version >= ContentRevisionVersion)
+            {
+                writer.Write(checkpoint.ContentRevision);
+            }
             writer.Write(checkpoint.ActionCount);
             foreach (var action in checkpoint.Actions)
             {
                 writer.Write((byte)action.Kind);
                 writer.Write(action.Value);
                 writer.Write(action.SlotIndex);
+            }
+            if (version == SeenBriefingsVersion)
+            {
+                writer.Write(checkpoint.SeenBriefings.Count);
+                foreach (int briefing in checkpoint.SeenBriefings)
+                    writer.Write(briefing);
             }
         }
 
@@ -121,15 +158,17 @@ namespace Game.Core
                 throw new InvalidDataException("This file is not a run save.");
             }
 
-            if (reader.ReadUInt16() != Version)
+            ushort version = reader.ReadUInt16();
+            if (version is not (OriginalVersion or ContentRevisionVersion or SeenBriefingsVersion))
             {
                 throw new InvalidDataException("The run save version is unsupported.");
             }
 
             string scenarioId = reader.ReadString();
             long seed = reader.ReadInt64();
+            int contentRevision = version >= ContentRevisionVersion ? reader.ReadInt32() : 0;
             int count = reader.ReadInt32();
-            if (string.IsNullOrWhiteSpace(scenarioId) || count <= 0)
+            if (string.IsNullOrWhiteSpace(scenarioId) || count <= 0 || contentRevision < 0)
             {
                 throw new InvalidDataException("The run save is missing its scenario or room checkpoint.");
             }
@@ -146,38 +185,98 @@ namespace Game.Core
                 actions.Add(new RunAction(kind, reader.ReadInt32(), reader.ReadInt32()));
             }
 
+            var seenBriefings = version == SeenBriefingsVersion ? ReadSeenBriefings(reader) : null;
             if (reader.BaseStream.ReadByte() != -1)
             {
                 throw new InvalidDataException("Unexpected data follows the run save.");
             }
 
-            return new RunSaveData(scenarioId, seed, actions);
+            return new RunSaveData(scenarioId, seed, actions, contentRevision, seenBriefings);
+        }
+
+        private static HashSet<int> ReadSeenBriefings(BinaryReader reader)
+        {
+            int count = reader.ReadInt32();
+            if (count <= 0 || count > MaxSeenBriefings)
+                throw new InvalidDataException("The run save has an invalid seen briefing count.");
+
+            var briefings = new HashSet<int>();
+            for (int index = 0; index < count; index++)
+            {
+                int briefing = reader.ReadInt32();
+                if (briefing < 2 || !briefings.Add(briefing))
+                    throw new InvalidDataException("The run save contains an invalid seen briefing.");
+            }
+            return briefings;
         }
     }
 
     public sealed partial class RunSession
     {
+        // EnterRoom 的第三个字段标记该战斗是否使用手牌上限。旧存档的值为 0。
+        private const int HandLimitRoomRule = 1;
+        // 起点的入房记录标记地图生成规则。旧记录的起点标记为 0。
+        private const int CompactRouteRoomRule = 2;
         private readonly List<RunAction> _journal = new List<RunAction>();
+        private readonly HashSet<int> _seenBriefings = new HashSet<int>();
         private bool _isRestoring;
-        private int _lastRoomBoundary;
+        private int _lastCheckpointActionCount;
+        private RunSaveData _phaseStartCheckpoint;
 
-        /// <summary>最近一次进出房间的检查点。首次进入房间前为空。</summary>
+        /// <summary>最近一次进出房间或选定卡牌奖励方案的检查点。首次进入房间前为空。</summary>
         public RunSaveData Checkpoint { get; private set; }
 
-        /// <summary>只在已进入房间或已完成离开房间后通知调用方写盘。</summary>
+        /// <summary>失败时回到本区域前的存档。单局的种子和已完成区域仍可回放。</summary>
+        public RunSaveData PhaseRetryCheckpoint { get; private set; }
+
+        public RunSession RetryCurrentPhase() => PhaseRetryCheckpoint is RunSaveData checkpoint
+            ? Restore(_definition, checkpoint) : null;
+
+        /// <summary>检查点或已读剧情更新后通知调用方写盘。</summary>
         public event Action<RunSaveData> CheckpointCreated;
+
+        public bool HasSeenCurrentBriefing => CurrentBriefingId is int briefing && _seenBriefings.Contains(briefing);
+
+        public void MarkCurrentBriefingSeen()
+        {
+            if (Checkpoint == null || CurrentBriefingId is not int briefing || !_seenBriefings.Add(briefing))
+                return;
+
+            // 阅读进度独立于行动日志，写盘时保留原有的游戏检查点。
+            Checkpoint = Checkpoint.WithSeenBriefings(_seenBriefings);
+            CheckpointCreated?.Invoke(Checkpoint);
+        }
+
+        // 同一战斗节点的简报和胜利回执分别记录。偶数为入房，奇数为战后。
+        private int? CurrentBriefingId => !HasGradedEnding || CurrentRoom == null ? null : Phase switch
+        {
+            RunPhase.Encounter or RunPhase.ChooseStarter or RunPhase.ChooseEvent => CurrentRoom.Id * 2,
+            RunPhase.ChooseReward => CurrentRoom.Id * 2 + (CurrentRoom.Kind is MapRoomKind.Battle or MapRoomKind.Boss ? 1 : 0),
+            _ => null
+        };
 
         partial void Record(RunActionKind kind, int value, int slotIndex)
         {
             _journal.Add(new RunAction(kind, value, slotIndex));
         }
 
-        private void MarkRoomBoundary()
+        private void MarkCheckpoint()
         {
-            _lastRoomBoundary = _journal.Count;
+            _lastCheckpointActionCount = _journal.Count;
+            bool startsPhase = HasGradedEnding && (Phase == RunPhase.ChooseStarter && _journal.Count == 1
+                || Phase == RunPhase.Map && Map.HasStages
+                    && RunMap.StageForFloor(State.Floor) != RunMap.StageForFloor(State.Floor + 1));
+            if (startsPhase)
+            {
+                _phaseStartCheckpoint = new RunSaveData(Scenario.Id, Seed, _journal, _definition.ContentRevision);
+            }
+            if (Phase == RunPhase.Lost && _phaseStartCheckpoint != null)
+            {
+                PhaseRetryCheckpoint = _phaseStartCheckpoint.WithSeenBriefings(_seenBriefings);
+            }
             if (!_isRestoring)
             {
-                Checkpoint = new RunSaveData(Scenario.Id, Seed, _journal);
+                Checkpoint = new RunSaveData(Scenario.Id, Seed, _journal, _definition.ContentRevision, _seenBriefings);
                 CheckpointCreated?.Invoke(Checkpoint);
             }
         }
@@ -201,20 +300,27 @@ namespace Game.Core
             {
                 throw new InvalidDataException("The run save belongs to a different scenario.");
             }
+            if (definition.ContentRevision != checkpoint.ContentRevision)
+            {
+                throw new InvalidDataException("The saved scenario content revision does not match.");
+            }
 
-            var session = new RunSession(definition, new RunRandom(checkpoint.Seed))
+            bool compactRoutes = checkpoint.ActionCount > 0 && checkpoint.Actions[0].Kind == RunActionKind.EnterRoom
+                && checkpoint.Actions[0].SlotIndex == CompactRouteRoomRule;
+            var session = new RunSession(definition, new RunRandom(checkpoint.Seed), compactRoutes)
             {
                 _isRestoring = true
             };
+            session._seenBriefings.UnionWith(checkpoint.SeenBriefings);
             for (int index = 0; index < checkpoint.Actions.Count; index++)
             {
-                if (!session.Replay(checkpoint.Actions[index]))
+                if (!session.Replay(checkpoint.Actions[index], index == checkpoint.Actions.Count - 1))
                 {
                     throw new InvalidDataException($"Run save action {index + 1} cannot be replayed.");
                 }
             }
 
-            if (checkpoint.ActionCount == 0 || session._lastRoomBoundary != checkpoint.ActionCount)
+            if (checkpoint.ActionCount == 0 || session._lastCheckpointActionCount != checkpoint.ActionCount)
             {
                 throw new InvalidDataException("The saved progress does not end at a room checkpoint.");
             }
@@ -224,14 +330,21 @@ namespace Game.Core
             return session;
         }
 
-        private bool Replay(RunAction action) => action.Kind switch
+        private bool Replay(RunAction action, bool isCheckpointEnd) => action.Kind switch
         {
-            RunActionKind.EnterRoom => EnterRoom(action.Value),
+            // 入房检查点会重开该战斗，此时可直接使用新规则。已完成的战斗沿用原本规则回放。
+            RunActionKind.EnterRoom => EnterRoom(action.Value, useHandLimit: isCheckpointEnd || action.SlotIndex == HandLimitRoomRule),
             RunActionKind.ChooseStarter => ChooseStarter(action.Value),
             RunActionKind.CompleteEncounter => CompleteEncounter(offerBossReward: false),
             RunActionKind.OfferBossReward => CurrentRoom?.Kind == MapRoomKind.Boss
                 && Battle?.Snapshot.Phase == BattlePhase.Won && CompleteEncounter(),
             RunActionKind.ChooseReward => ChooseReward(action.Value),
+            RunActionKind.BeginCardReward => BeginCardReward(action.Value),
+            RunActionKind.ChooseCardReward => ChooseCardReward(action.Value, out _),
+            RunActionKind.RemoveRewardCard => RemoveRewardCard(action.Value, out _),
+            RunActionKind.SelectRewardPackage => SelectRewardPackage(action.Value, out _),
+            RunActionKind.ResolveRewardItem => ResolveRewardItem(action.SlotIndex, action.Value),
+            RunActionKind.FinishRewardPackage => FinishRewardPackage(),
             RunActionKind.SkipReward => SkipReward(),
             RunActionKind.ChooseEvent => ChooseEvent(action.Value),
             RunActionKind.RevealOption => RevealOption(action.Value),
@@ -240,6 +353,7 @@ namespace Game.Core
             RunActionKind.ReturnCard => ReplayBattle(new ReturnCard(action.Value)),
             RunActionKind.EndTurn => ReplayBattle(new EndTurn()),
             RunActionKind.FinishChallenge => ReplayBattle(new FinishChallenge()),
+            RunActionKind.ChooseBattleCard => ReplayBattle(new ChooseBattleCard(action.Value)),
             _ => false
         };
 
@@ -284,6 +398,9 @@ namespace Game.Core
                         break;
                     case FinishChallenge _:
                         _run.Record(RunActionKind.FinishChallenge, 0, 0);
+                        break;
+                    case ChooseBattleCard choose:
+                        _run.Record(RunActionKind.ChooseBattleCard, choose.InstanceId, 0);
                         break;
                 }
 
