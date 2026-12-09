@@ -364,9 +364,7 @@ namespace Game.UnityUI
                 {
                     var ending = GradedScenarioEnding.ForRun(_run);
                     bool lost = _run.Phase == RunPhase.Lost;
-                    string art = lost ? "defeat" : _run.EndingGrade.ToString().ToLowerInvariant();
-                    var artwork = _run.Scenario.Id == "technology" ? Resources.Load<Texture2D>($"EndingArt/Technology/{art}") : null;
-                    RenderTextEnding(ending.Title, ending.Narrative, lost, artwork);
+                    RenderTextEnding(ending.Title, ending.Narrative, lost, CreateGradedEndingArt(lost));
                 }
                 else if (_run.Phase == RunPhase.Lost)
                 {
@@ -466,7 +464,7 @@ namespace Game.UnityUI
             return scroll;
         }
 
-        private void RenderTextEnding(string title, string narrative, bool lost, Texture2D artwork = null)
+        private void RenderTextEnding(string title, string narrative, bool lost, Image art = null)
         {
             _mapShell.SetEnabled(false);
             var overlay = lost
@@ -477,7 +475,7 @@ namespace Game.UnityUI
                 : "run-battle-intro-content run-text-ending-panel", "run-ending-panel");
             overlay.Add(panel);
             var content = panel;
-            if (artwork)
+            if (art != null)
             {
                 overlay.AddToClassList("run-technology-ending");
                 overlay.RegisterCallback<GeometryChangedEvent>(evt =>
@@ -485,13 +483,6 @@ namespace Game.UnityUI
                         || evt.newRect.width < evt.newRect.height * 1.12f));
                 var illustration = Element("run-technology-ending-illustration");
                 panel.Add(illustration);
-                var art = new Image
-                {
-                    name = "run-ending-art",
-                    image = artwork,
-                    scaleMode = ScaleMode.ScaleAndCrop,
-                    pickingMode = PickingMode.Ignore
-                };
                 art.AddToClassList("run-technology-ending-image");
                 illustration.Add(art);
                 UiArt.AddFrame(illustration, 6f, bright: _run.EndingGrade == RunEndingGrade.S);

@@ -10,6 +10,27 @@ namespace Game.UnityUI
         private const long EndingExitDuration = 240;
         private const long EndingFocusDelay = 525;
 
+        private Image CreateGradedEndingArt(bool lost)
+        {
+            var grade = _run.EndingGrade;
+            var image = new Image
+            {
+                name = "run-ending-art",
+                scaleMode = ScaleMode.ScaleAndCrop,
+                pickingMode = PickingMode.Ignore
+            };
+            if (_run.Scenario.Id == "technology")
+            {
+                string filename = lost ? "defeat" : grade.ToString().ToLowerInvariant();
+                image.image = Resources.Load<Texture2D>($"EndingArt/Technology/{filename}");
+            }
+            else
+            {
+                image.sprite = ChapterIllustration.LoadEnding(_run.Scenario.Id, grade, lost);
+            }
+            return image.image || image.sprite ? image : null;
+        }
+
         private void RenderEcologyEnding()
         {
             bool lost = _run.Phase == RunPhase.Lost;

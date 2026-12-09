@@ -58,8 +58,23 @@ namespace Game.Content
             FacilityEffect.OpeningBenefit, 8);
 
         private static CardDefinition Card(string id, string name, CardEffect[] effects,
-            CardRarity rarity = CardRarity.Common, CardKeyword keywords = CardKeyword.None) =>
-            new CardDefinition("economy_" + id, name, effects, keywords, rarity: rarity);
+            CardRarity rarity = CardRarity.Common, CardKeyword keywords = CardKeyword.None)
+        {
+            string subject = id switch
+            {
+                "ledger" or "cash" or "confirmed_cash" => "ledger",
+                "gauge" or "check" or "shared_gauge" => "gauge",
+                "handover" or "shift" or "checklist" or "hours" or "staff" or "signing" => "handover",
+                "sample" or "review" or "specification" or "trial" or "partner" => "samples",
+                "inspection" or "transfer" or "restart" or "emergency_plan" or "lease" or "quick_change" => "press",
+                "batch_delivery" or "channels" or "service" or "lines" => "shipment",
+                "inventory" or "resupply" => "inventory",
+                "cancellations" or "late_order" => "backlog",
+                _ => "work_order"
+            };
+            return new CardDefinition("economy_" + id, name, effects, keywords,
+                artworkAddress: $"CardArt/economy/{subject}", rarity: rarity);
+        }
 
         internal static ScenarioDefinition Create(ScenarioDefinition previous)
         {

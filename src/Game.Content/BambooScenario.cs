@@ -55,8 +55,24 @@ namespace Game.Content
             FacilityEffect.VictoryRecovery, 6);
 
         private static CardDefinition Card(string id, string name, CardEffect[] effects,
-            CardRarity rarity = CardRarity.Common, CardKeyword keywords = CardKeyword.None) =>
-            new CardDefinition("culture_" + id, name, effects, keywords, rarity: rarity);
+            CardRarity rarity = CardRarity.Common, CardKeyword keywords = CardKeyword.None)
+        {
+            string subject = id switch
+            {
+                "knife" => "knife",
+                "ledger" or "book" or "schedule" or "feedback" or "preorder" or "shared_schedule"
+                    or "public_register" => "ledger",
+                "photo" or "oral" or "sign" or "archive" => "photo",
+                "basket" or "sample" or "master_basket" => "basket",
+                "review" or "repair" or "teach" or "workshop" or "second_bench" => "weave",
+                "prep" or "batch" or "standard" or "cooperate" => "materials",
+                "market" or "tag" or "split" or "check" => "shipment",
+                "backlog" => "backlog",
+                _ => "workbench"
+            };
+            return new CardDefinition("culture_" + id, name, effects, keywords,
+                artworkAddress: $"CardArt/culture/{subject}", rarity: rarity);
+        }
 
         internal static ScenarioDefinition Create(ScenarioDefinition previous)
         {

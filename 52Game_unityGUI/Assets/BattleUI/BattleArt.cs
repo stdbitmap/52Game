@@ -25,7 +25,9 @@ namespace Game.UnityUI
 
         internal static Sprite CreateBackdrop(string scenario, int floor, int floorCount, bool useNarrativeArt = false)
         {
-            var atlas = useNarrativeArt ? Resources.Load<Texture2D>($"BattleArt/{scenario}-story") : null;
+            var atlas = useNarrativeArt ? Resources.Load<Texture2D>($"BattleArt/{scenario}-painted") : null;
+            if (useNarrativeArt && !atlas)
+                atlas = Resources.Load<Texture2D>($"BattleArt/{scenario}-story");
             if (!atlas)
                 atlas = Resources.Load<Texture2D>($"BattleArt/{scenario}");
             if (!atlas)

@@ -57,7 +57,7 @@ namespace Game.UnityUI
             string address = definition.ArtworkAddress;
             if (address.Length > 0 && !Artworks.TryGetValue(address, out artwork))
             {
-                artwork = Resources.Load<Sprite>(address);
+                artwork = Resources.Load<Sprite>(address) ?? ChapterIllustration.LoadCard(address);
                 Artworks.Add(address, artwork);
             }
             if (artwork)
