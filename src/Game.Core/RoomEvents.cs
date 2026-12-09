@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Game.Contracts;
 
 namespace Game.Core
@@ -121,6 +122,8 @@ namespace Game.Core
         public RunLevelDefinition(MapRoomKind kind, string topic, string period, StoryDefinition story,
             string aftermath = null, IEnumerable<string> rewardActionNames = null, IEnumerable<string> preferredRewardCards = null,
             long? benefitTarget = null, IEnumerable<(string Description, string Outcome)> rewardActionDetails = null,
+            string setback = null, IReadOnlyList<IReadOnlyList<string>> rewardCardGroups = null,
+            StoryDefinition encounterDecision = null,
             (string RequiredFlag, string Text)? conditionalBriefing = null)
         {
             if (benefitTarget <= 0)
@@ -132,10 +135,21 @@ namespace Game.Core
             Period = period;
             Story = story ?? throw new ArgumentNullException(nameof(story));
             Aftermath = aftermath;
+            Setback = setback;
+            EncounterDecision = encounterDecision;
             RewardActionNames = new List<string>(rewardActionNames ?? Array.Empty<string>()).AsReadOnly();
             RewardActionDetails = new List<(string Description, string Outcome)>(
                 rewardActionDetails ?? Array.Empty<(string, string)>()).AsReadOnly();
             PreferredRewardCards = new List<string>(preferredRewardCards ?? Array.Empty<string>()).AsReadOnly();
+            RewardCardGroups = rewardCardGroups == null ? Array.Empty<IReadOnlyList<string>>()
+                : Array.AsReadOnly(rewardCardGroups.Select(group =>
+                    (IReadOnlyList<string>)Array.AsReadOnly(group.ToArray())).ToArray());
+            if (RewardCardGroups.Count > RewardActionNames.Count)
+                throw new ArgumentException("Every themed card group needs a named reward action.", nameof(rewardCardGroups));
+            if (encounterDecision != null && (kind != MapRoomKind.Boss || encounterDecision.FixedCard != null
+                || encounterDecision.RandomCardChoiceIndex >= 0 || encounterDecision.Choices.Any(choice =>
+                    choice.Card != null || choice.FundsDelta != 0 || choice.InsightGain != 0 || choice.Facility != null)))
+                throw new ArgumentException("An encounter decision can only record story choices before a boss.", nameof(encounterDecision));
             BenefitTarget = benefitTarget;
             ConditionalBriefing = conditionalBriefing;
         }
@@ -146,27 +160,34 @@ namespace Game.Core
         public StoryDefinition Story { get; }
         public string Name => Story.Name;
         public string Aftermath { get; }
+        public string Setback { get; }
+        /// <summary>战前纯叙事选择。只记录剧情标记，不发放牌、资金或方案。</summary>
+        public StoryDefinition EncounterDecision { get; }
         public IReadOnlyList<string> RewardActionNames { get; }
         /// <summary>可选的行动说明和回执，按奖励行动的原始顺序对应。</summary>
         public IReadOnlyList<(string Description, string Outcome)> RewardActionDetails { get; }
         public IReadOnlyList<string> PreferredRewardCards { get; }
+        public IReadOnlyList<IReadOnlyList<string>> RewardCardGroups { get; }
         /// <summary>关卡指定的实际目标。采用本关回合数，随后再叠加种子波动。</summary>
         public long? BenefitTarget { get; }
         internal (string RequiredFlag, string Text)? ConditionalBriefing { get; }
 
-        public RunLevelDefinition WithConditionalBriefing(string requiredFlag, string text) => Copy(Story, (requiredFlag, text));
+        public RunLevelDefinition WithConditionalBriefing(string requiredFlag, string text) =>
+            Copy(Story, Aftermath, RewardActionNames, RewardActionDetails, (requiredFlag, text));
 
         public RunLevelDefinition WithNarrative(StoryDefinition story, string aftermath,
             IEnumerable<string> rewardActionNames = null,
             IEnumerable<(string Description, string Outcome)> rewardActionDetails = null) =>
-            new RunLevelDefinition(Kind, Topic, Period, story, aftermath, rewardActionNames ?? RewardActionNames,
-                PreferredRewardCards, BenefitTarget, rewardActionDetails ?? RewardActionDetails, ConditionalBriefing);
+            Copy(story, aftermath, rewardActionNames ?? RewardActionNames,
+                rewardActionDetails ?? RewardActionDetails, ConditionalBriefing);
 
-        internal RunLevelDefinition WithStory(StoryDefinition story) => Copy(story, ConditionalBriefing);
+        internal RunLevelDefinition WithStory(StoryDefinition story) => WithNarrative(story, Aftermath);
 
-        private RunLevelDefinition Copy(StoryDefinition story, (string RequiredFlag, string Text)? conditionalBriefing) =>
-            new RunLevelDefinition(Kind, Topic, Period, story, Aftermath, RewardActionNames, PreferredRewardCards,
-                BenefitTarget, RewardActionDetails, conditionalBriefing);
+        private RunLevelDefinition Copy(StoryDefinition story, string aftermath, IEnumerable<string> rewardActionNames,
+            IEnumerable<(string Description, string Outcome)> rewardActionDetails,
+            (string RequiredFlag, string Text)? conditionalBriefing) =>
+            new RunLevelDefinition(Kind, Topic, Period, story, aftermath, rewardActionNames, PreferredRewardCards,
+                BenefitTarget, rewardActionDetails, Setback, RewardCardGroups, EncounterDecision, conditionalBriefing);
     }
 
     /// <summary>记录一次房间选择真正生效的结果。未选择的选项不会产生结算结果。</summary>

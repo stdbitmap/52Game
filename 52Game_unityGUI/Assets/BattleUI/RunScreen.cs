@@ -360,13 +360,13 @@ namespace Game.UnityUI
                 {
                     RenderEcologyEnding();
                 }
-                else if (_run.Scenario.Id == "technology" && _run.HasGradedEnding
-                    && (_run.Phase is RunPhase.Won or RunPhase.Lost))
+                else if (_run.HasGradedEnding && (_run.Phase is RunPhase.Won or RunPhase.Lost))
                 {
-                    var ending = TechnologyEnding.ForRun(_run);
+                    var ending = GradedScenarioEnding.ForRun(_run);
                     bool lost = _run.Phase == RunPhase.Lost;
                     string art = lost ? "defeat" : _run.EndingGrade.ToString().ToLowerInvariant();
-                    RenderTextEnding(ending.Title, ending.Narrative, lost, Resources.Load<Texture2D>($"EndingArt/Technology/{art}"));
+                    var artwork = _run.Scenario.Id == "technology" ? Resources.Load<Texture2D>($"EndingArt/Technology/{art}") : null;
+                    RenderTextEnding(ending.Title, ending.Narrative, lost, artwork);
                 }
                 else if (_run.Phase == RunPhase.Lost)
                 {
@@ -1443,7 +1443,7 @@ namespace Game.UnityUI
             intro.Add(content);
             content.Add(Label(chapter.Subtitle, "run-battle-intro-subtitle"));
             content.Add(Label(chapter.Title, "run-battle-intro-title"));
-            var challenge = _run.Battle.Snapshot;
+            var challenge = _run.EncounterPreview;
             content.Add(Label($"{challenge.TurnLimit} 回合 · 目标 {challenge.BenefitTarget} {challenge.Scenario.BenefitName}",
                 "run-battle-intro-subtitle", "run-encounter-target"));
             if (_run.IsGradedFinalEncounter)
@@ -1465,7 +1465,7 @@ namespace Game.UnityUI
 
             var enter = Button("进入战斗", "run-button run-primary run-battle-intro-enter", "run-battle-intro-enter", () =>
             {
-                if (_battleIntro != intro)
+                if (_battleIntro != intro || _run.Battle == null)
                 {
                     return;
                 }
@@ -1487,8 +1487,15 @@ namespace Game.UnityUI
             StoryPlayback.Play(intro, briefing, showAll, _audio, () =>
             {
                 _run.MarkCurrentBriefingSeen();
-                enter.SetEnabled(true);
-                enter.Focus();
+                if (_run.PendingEncounterDecision is StoryDefinition decision)
+                    ShowEncounterDecision(briefing, decision, enter);
+                else
+                {
+                    if (_run.EncounterDecision is StoryChoice selected)
+                        AddEncounterDecisionReceipt(briefing, selected);
+                    enter.SetEnabled(true);
+                    enter.Focus();
+                }
             }, startDelay: 150, linger: 0, showImmediately: _run.HasSeenCurrentBriefing);
             intro.schedule.Execute(() =>
             {
@@ -1496,6 +1503,47 @@ namespace Game.UnityUI
                 if (!enter.enabledSelf)
                     showAll.Focus();
             }).StartingIn(EnterAnimationDelay);
+        }
+
+        private void ShowEncounterDecision(ScrollView briefing, StoryDefinition decision, Button enter)
+        {
+            var choices = Element("run-encounter-choices", "run-encounter-choices");
+            briefing.Add(choices);
+            choices.Add(Label(decision.Name, "run-battle-intro-subtitle"));
+            choices.Add(Label(decision.Description, "run-battle-intro-copy"));
+            for (int index = 0; index < decision.Choices.Count; index++)
+            {
+                int option = index;
+                var choice = decision.Choices[option];
+                var button = Button(choice.Name, "run-button run-encounter-choice", $"run-encounter-choice-{option}", () =>
+                {
+                    if (!_run.ChooseEncounterDecision(option))
+                        return;
+
+                    choices.RemoveFromHierarchy();
+                    AddEncounterDecisionReceipt(briefing, choice);
+                    enter.SetEnabled(true);
+                    enter.Focus();
+                });
+                choices.Add(button);
+                choices.Add(Label(choice.Description, "run-battle-intro-copy"));
+                if (index == 0)
+                {
+                    button.schedule.Execute(() =>
+                    {
+                        briefing.ScrollTo(button);
+                        button.Focus();
+                    }).StartingIn(1);
+                }
+            }
+        }
+
+        private void AddEncounterDecisionReceipt(ScrollView briefing, StoryChoice choice)
+        {
+            briefing.Add(Label(choice.Name, "run-battle-intro-subtitle", "run-encounter-intent"));
+            var outcome = Label(choice.Outcome, "run-battle-intro-copy");
+            briefing.Add(outcome);
+            outcome.schedule.Execute(() => briefing.ScrollTo(outcome)).StartingIn(1);
         }
 
         private void OpenEncounter()

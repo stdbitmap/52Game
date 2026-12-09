@@ -190,7 +190,9 @@ namespace Game.UnityUI
                 _battleBackdrop = BattleArt.CreateTechnologyBackdrop(floor);
             _screen.EnableInClassList("has-technology-backdrop", _battleBackdrop != null);
             if (!_battleBackdrop)
-                _battleBackdrop = BattleArt.CreateBackdrop(scenarioId, floor, _encounterRun?.Map.Layers.Count ?? RunMap.PhasedFloorCount);
+                _battleBackdrop = BattleArt.CreateBackdrop(scenarioId, floor,
+                    _encounterRun?.Map.Layers.Count ?? RunMap.PhasedFloorCount,
+                    useNarrativeArt: scenarioId is "culture" or "economy" && (_encounterRun?.HasGradedEnding ?? true));
             target.style.backgroundImage = _battleBackdrop ? new StyleBackground(_battleBackdrop) : StyleKeyword.Null;
         }
 
@@ -470,10 +472,12 @@ namespace Game.UnityUI
             bool gradedFinal = _encounterRun?.IsGradedFinalEncounter == true;
             SetFeedback(snapshot.Phase switch
             {
-                BattlePhase.Won or BattlePhase.Lost when gradedFinal && _encounterRun.State.Funds > 0 => "最终挑战已结算。",
+                BattlePhase.Won when gradedFinal => _encounterRun.CurrentLevel?.Aftermath ?? "最终挑战已结算。",
+                BattlePhase.Lost when gradedFinal && _encounterRun.State.Funds > 0 =>
+                    _encounterRun.CurrentLevel?.Setback ?? "最终挑战已结算。",
                 BattlePhase.Lost when gradedFinal => $"{snapshot.Scenario.HealthName}已归零。",
                 BattlePhase.Won => "挑战成功",
-                BattlePhase.Lost => "挑战失败，回合已用完。",
+                BattlePhase.Lost => _encounterRun?.CurrentLevel?.Setback ?? "挑战失败，回合已用完。",
                 _ when snapshot.CanFinishEarly && snapshot.Queue.Any(card => card != null) =>
                     "馈赠已使本场达标。提前完成会结算队列中剩余的牌。",
                 _ when snapshot.CanFinishEarly && _encounterRun?.TotalBenefitTarget > 0 =>

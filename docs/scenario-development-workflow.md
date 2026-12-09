@@ -1,17 +1,17 @@
 # 52Game 项目概况与剧本开发工作流
 
-更新于 2026-12-08。生态和科技都已接入各自的开局、构筑、三期内容和结局。文化、经济可从现有的 30 层通用配置出发，先做通一段具有本剧本特色的玩法，再扩充全局内容。
+剧本内容更新于 2026-12-09。四个剧本均已接入各自的开局、构筑、三期内容和结局。
 
 ## 项目现状
 
-52Game 是一款分期路线式卡牌构筑游戏。玩家选起始牌组，在挑战、抉择和奖励之间走路线。挑战中将牌放进队列并按槽序结算，挑战收益累加到整局。阶段为第 1–10、11–20、21–30 层，固定节点在第 1、16、30 层。现行路线累计目标为 1800。各剧本根据 Boss 结果、累计收益和剩余生命资源结算。文化、经济的奖例牌与加成主体沿用通用模板。
+52Game 是一款分期路线式卡牌构筑游戏。玩家选起始牌组，在挑战、抉择和奖励之间走路线。挑战中将牌放进队列并按槽序结算，挑战收益累加到整局。阶段为第 1–10、11–20、21–30 层，固定节点在第 1、16、30 层。现行路线累计目标为 1800。各剧本根据 Boss 结果、累计收益和剩余生命资源结算。
 
 | 剧本 | 当前内容 | 下一轮可沿用的主线 |
 | --- | --- | --- |
 | 生态 `ecology` | 内容版本 15，47 个房间标题，有独立牌库、方案、事件链和三种结局 | 青溪镇的调查治理、产业转型和十年验收。开发其他剧本时可参考牌、事件、奖励之间的关联做法 |
 | 东陆星辰 `technology` | 内容版本 13，47 个房间、35 张卡牌、26 项方案及 S/A/B 结局。版本 9–12 按各自内容回放 | 百废初醒 → 封锁与自主 → 星辰决断 |
-| 文化 `culture` | 内容版本 8，16 个房间模板 | 藏品核对 → 借展与动线 → 布展复核与联合展览 |
-| 经济 `economy` | 内容版本 8，16 个房间模板 | 首批订单试运转 → 仓配扩量 → 续约与期末经营评审 |
+| 青岚竹编 `culture` | 内容版本 9，41 个房间模板，31 张可见卡牌 | 回镇接棒 → 爆单与两难 → 守艺与续作 |
+| 德海五金 `economy` | 内容版本 9，37 个房间模板，34 张可见卡牌 | 接厂与保交付 → 扩张与断单 → 转身与交接 |
 
 [剧本目录](../src/Game.Content/ScenarioDefinition.cs) · [分期房间配置](../src/Game.Content/PhasedRouteContent.cs) · [青溪镇剧情交接](ecology-story-handoff.md)
 
@@ -24,7 +24,7 @@
 | [Game.Content](../src/Game.Content) | 组装各剧本的牌库、开局、方案、房间池和历史内容版本 |
 | [BattleUI](../52Game_unityGUI/Assets/BattleUI) | Unity 表现层，显示剧情、卡面、选择、结算记录和结局 |
 
-用 Unity 6000.6.10f1 打开 `52Game_unityGUI`，从 `RunDemo.unity` 走正常流程。单场复现从 `BattleDemo.unity` 进入。项目通过 `file:../../src` 引用战斗源码，验证镜像保留这个目录关系。 [开发交接](../AGENTS.md) · [卡牌模型](card-model.md)
+项目记录的 Unity 版本是 6000.6.10f1。编辑器安装情况见开发交接。打开 `52Game_unityGUI`，从 `RunDemo.unity` 走正常流程。单场复现从 `BattleDemo.unity` 进入。项目通过 `file:../../src` 引用战斗源码，验证镜像保留这个目录关系。 [开发交接](../AGENTS.md) · [卡牌模型](card-model.md)
 
 ## 剧本开发顺序
 
@@ -77,6 +77,12 @@ hand
 
 Windows 试玩包位于 `52GameTest/Release/站在十字路口的人-东陆星辰-v13-Windows-2026-12-08.zip`，内附音乐署名和字体许可。Unity 资源检查和独立 Windows 构建已通过。35 张卡图总览放在 `52GameTest/TechnologyCardArt/35-card-art.png`。
 
+### 《青岚竹编》与《德海五金》
+
+在主菜单选择对应剧本。青岚竹编按工坊信誉维持路线，以老竹刀、卷边订单簿或工坊老照片起手。德海五金以经营余量维持路线，起手分别从周转账本、首件检具和班组交接展开。第 16 层各有三份主题稀有奖励和一个核销选项，玩家可以用核销奖励从牌组移除一张牌。 [青岚竹编配置](../src/Game.Content/BambooScenario.cs) · [德海五金配置](../src/Game.Content/HardwareScenario.cs)
+
+两条路线的最终挑战单场目标分别为 350 和 390，均有原有的种子波动。存活结局按累计收益的 1400 和 1800 分档。德海五金在最终挑战前确认经营意向，行动日志保存意向的选项序号，结局按意向和等级生成尾声。青岚竹编用途中记录的试行方案与相关抉择附加尾声。两剧本在生命资源归零时均可重试本区域。原版本 0–8 继续通过同一剧本 ID 回放。 [单局与存档](../src/Game.Core/RunSave.cs)
+
 ## 内容版本与验收
 
 ### 存档兼容
@@ -91,7 +97,7 @@ Windows 试玩包位于 `52GameTest/Release/站在十字路口的人-东陆星�
 | 整段流程 | 从主菜单选剧本，经过开局、挑战、抉择和领奖并返回地图。看一次胜负结算与失败返回。完成三期内容后走通达标、阶段性和失败三种结果 |
 | 界面与构建 | 用独立测试存档验证实际可点、可领、可读。Windows 测试包开启 Development Build，包含 `BattleDemo` 和 `GAME52_TEST_LEVEL`。普通发布用默认场景列表 |
 
-以下命令在同级 `52GameTest` 运行。
+下列命令的工作目录是工作区的内层 `52GameTest/52GameTest`。当前需先修正验证项目的源码引用并准备 .NET 还原所需的引用包。 [本机验证环境](../../52GameTest/52GameTest/README.md#战斗规则)
 
 ```powershell
 dotnet run --project Tests/Game.Battle.Tests --configuration Release --artifacts-path ./artifacts/scenario-rules --disable-build-servers -p:BuildInParallel=false
@@ -99,4 +105,4 @@ dotnet run --project PhasedMapVerification --configuration Release --artifacts-p
 dotnet run --project RewardPackageVerification --configuration Release --artifacts-path ./artifacts/scenario-rewards --disable-build-servers -p:BuildInParallel=false
 ```
 
-Unity 镜像可以复用 `52GameTest/Unity` 的地图、结算和奖励冒烟脚本。已有脚本包含生态专用场景与断言。开发科技等剧本时，把剧本 ID、房间名称和奖励预期换成对应测试样例。公司名设为 `52GameTest` 并使用独立产品名，构建、回放样例和日志放在 `52GameTest`。 [验证和打包入口](../AGENTS.md#当前包与验证)
+Unity 镜像可以复用内层验证目录 `Unity/` 的地图、结算和奖励冒烟脚本。已有脚本包含生态专用场景与断言。开发科技等剧本时，把剧本 ID、房间名称和奖励预期换成对应测试样例。公司名设为 `52GameTest` 并使用独立产品名，构建、回放样例和日志放在内层验证目录。 [验证和打包入口](../AGENTS.md#当前包与验证)

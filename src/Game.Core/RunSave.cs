@@ -28,7 +28,8 @@ namespace Game.Core
         SelectRewardPackage = 17,
         ResolveRewardItem = 18,
         FinishRewardPackage = 19,
-        ChooseBattleCard = 20
+        ChooseBattleCard = 20,
+        ChooseEncounterDecision = 21
     }
 
     internal readonly struct RunAction
@@ -347,6 +348,7 @@ namespace Game.Core
             RunActionKind.FinishRewardPackage => FinishRewardPackage(),
             RunActionKind.SkipReward => SkipReward(),
             RunActionKind.ChooseEvent => ChooseEvent(action.Value),
+            RunActionKind.ChooseEncounterDecision => ChooseEncounterDecision(action.Value),
             RunActionKind.RevealOption => RevealOption(action.Value),
             RunActionKind.InspectDrawPile => TryInspectDrawPile(out _),
             RunActionKind.PlaceCard => ReplayBattle(new PlaceCard(action.Value, action.SlotIndex)),

@@ -4,7 +4,7 @@
 
 ## 已确认的问题
 
-外框母版是 `598 × 844`，而现有手牌的名义宽度为 `102` 或 `138` 个布局单位。Unity 导入设置已启用双线性过滤与透明度，框图未压缩，PNG 也保留了半透明边缘。缩到不足原图四分之一时，基础层双线性取样只考虑采样点周围的少量源像素，容易忽略从目标像素覆盖范围内经过的细斜边。原包的两个 UI 框图集也只有基础纹理层。 [卡框布局](../52Game_unityGUI/Assets/BattleUI/CardFrame.cs:81) · [Unity 导入设置](../52Game_unityGUI/Assets/BattleUI/Resources/CardFrames/economy.png.meta:7) · [原包图集](C:/Users/Amazi/Desktop/Spire2Mod/decompiled-pck/raw_inventory.tsv:3695)
+外框母版是 `598 × 844`，而现有手牌的名义宽度为 `102` 或 `138` 个布局单位。Unity 导入设置已启用双线性过滤与透明度，框图未压缩，PNG 也保留了半透明边缘。缩到不足原图四分之一时，基础层双线性取样只考虑采样点周围的少量源像素，容易忽略从目标像素覆盖范围内经过的细斜边。原验收记录的两个参考 UI 框图集也只有基础纹理层。该外部图集索引未随交接目录提供。 [卡框布局](../52Game_unityGUI/Assets/BattleUI/CardFrame.cs) · [Unity 导入设置](../52Game_unityGUI/Assets/BattleUI/Resources/CardFrames/economy.png.meta)
 
 用实际框图做了离线透明度对照。外框缩到 `102 × 144` 后，按像素覆盖面积计算，有 711 个输出像素的 Alpha 在 10%–90% 之间。转换为基础层双线性取样后，其中 154 个落到低于 2% 或高于 98%。普通横幅在同一尺寸组有 113 / 207 个像素出现这类变化。这个对照复现了透明过渡丢失。引擎之间还需用同一张框图、相同屏幕像素宽度对拍。 [经济外框](../52Game_unityGUI/Assets/BattleUI/Resources/CardFrames/economy.png) · [普通横幅](../52Game_unityGUI/Assets/BattleUI/Resources/CardFrames/banner_common.png)
 
@@ -16,7 +16,7 @@
 4. **以屏幕 100% 像素审图。** 分别在深底和浅底看外框圆角、内框斜边、横幅尖角。若预缩后装饰线仍断续，调整小尺寸版本的线宽或合并过密细纹。需要保持连续的细线可以先试做到约 1.5 个目标像素宽，再根据实拍调。保持外轮廓和开口位置，方便三层继续对齐。
 5. **按对照结果决定尺寸档。** 先交一个紧凑版和母版对照。普通手牌仍有明显改善时，再加普通版。大号奖励页用来检查装饰细节及对齐。每个小尺寸版本都从母版独立导出。
 
-以下是按现有 `CardFrame` 比例算出的起始参考。外框宽度指其实际绘制宽度。接入时以实测矩形为准。 [现行定位公式](../52Game_unityGUI/Assets/BattleUI/CardFrame.cs:88)
+以下是按现有 `CardFrame` 比例算出的起始参考。外框宽度指其实际绘制宽度。接入时以实测矩形为准。 [现行定位公式](../52Game_unityGUI/Assets/BattleUI/CardFrame.cs)
 
 | 外框宽度 | 外框导出 | 内框导出 | 横幅导出 |
 | --- | --- | --- | --- |
@@ -27,8 +27,8 @@
 ## Unity 接入与对照
 
 - **同场景对照 A 和 B。** A 为现有母版，B 为同一素材的预缩版。固定牌、视口、底色、绘制矩形、坐标和 UI 缩放。第一组只替换贴图。为让 B 尽量做到贴图与输出像素一一对应，两版都在同一个整像素起点截取静止画面。
-- **沿用当前透明图导入设置。** 框图按 `Texture2D` 加载，现有配置为 `Default` 类型、`sRGB`、`Alpha Is Transparency`、`Bilinear`、`Clamp`、`Non Power of Two = None` 和未压缩。确认 Max Size 覆盖源图，并检查验证平台是否有覆盖项。预缩对照时沿用 `Mip Maps` 关闭的设置。资源新增带同名 `.meta`，替换已有资源时保留 GUID。 [现有导入设置](../52Game_unityGUI/Assets/BattleUI/Resources/CardFrames/economy.png.meta) · [贴图加载入口](../52Game_unityGUI/Assets/BattleUI/CardFrame.cs:114)
-- **三层共用绘制坐标。** 在 `CardFrame` 中，从外框实际的 `ScaleToFit` 绘制矩形推导内框与横幅的位置。换分辨率或槽数后，按屏幕像素宽度选择最接近的版本。静止时如需吸附，先对卡框组的共同起点作整像素对齐，再按同一基准放置各层。保持拖拽与缩放动画的连续性。当前几何回调关注插图容器的宽度和位置，验收时专门测一次只改变卡高，确认外框、内框和横幅会一起重新定位。 [几何回调](../52Game_unityGUI/Assets/BattleUI/CardFrame.cs:81)
+- **沿用当前透明图导入设置。** 框图按 `Texture2D` 加载，现有配置为 `Default` 类型、`sRGB`、`Alpha Is Transparency`、`Bilinear`、`Clamp`、`Non Power of Two = None` 和未压缩。确认 Max Size 覆盖源图，并检查验证平台是否有覆盖项。预缩对照时沿用 `Mip Maps` 关闭的设置。资源新增带同名 `.meta`，替换已有资源时保留 GUID。 [现有导入设置](../52Game_unityGUI/Assets/BattleUI/Resources/CardFrames/economy.png.meta) · [贴图加载入口](../52Game_unityGUI/Assets/BattleUI/CardFrame.cs)
+- **三层共用绘制坐标。** 在 `CardFrame` 中，从外框实际的 `ScaleToFit` 绘制矩形推导内框与横幅的位置。换分辨率或槽数后，按屏幕像素宽度选择最接近的版本。静止时如需吸附，先对卡框组的共同起点作整像素对齐，再按同一基准放置各层。保持拖拽与缩放动画的连续性。当前几何回调关注插图容器的宽度和位置，验收时专门测一次只改变卡高，确认外框、内框和横幅会一起重新定位。 [几何回调](../52Game_unityGUI/Assets/BattleUI/CardFrame.cs)
 - **连续缩放时再比较 MipMap。** 如果缩放范围宽、固定尺寸版本覆盖不了，再独立测试母版开启 `Generate Mip Maps` 并配 `Trilinear`。用同样场景对照 A、B 和这组设置。确认 Unity 实际绘制所绑定的纹理仍有可用的 mip 层。如果帧分析显示纹理被放进只取基础层的 UI 图集，则用独立绑定的框图再做对照。最终以静态边缘和拖动过程中的清晰度选择方案。原包的 mip 层数属于现状记录。
 
 ## 遇到残留问题时
@@ -38,7 +38,7 @@
 | 斜边呈阶梯，换尺寸时台阶位置明显跳动 | 单独显示问题图层，确认它的实际输出宽高。用覆盖率预缩版对照，检查是否因为再次缩放或分数像素位置丢失过渡。 |
 | 深底上有亮边，浅底上有暗边 | 检查透明像素里是否残留原底色，以及预乘、缩放、除回 Alpha 的顺序。在两种底色上重看。必要时给透明像素扩展相邻边缘颜色。 |
 | 内框与外框接缝有细亮线，或横幅尖角被截 | 检查各层的透明留边、共同锚点、相邻图层覆盖范围和父层裁切。通过放大截图判断接缝位置，再用原尺寸确认。 |
-| 只有结算金框或槽位轮廓锯齿 | 单独检查 USS 描边的宽度和最终像素位置。结算金框由 `.settlement-frame` 绘制，和卡框贴图分别验证。 [结算金框样式](../52Game_unityGUI/Assets/BattleUI/Resources/BattleView.uss:378) |
+| 只有结算金框或槽位轮廓锯齿 | 单独检查 USS 描边的宽度和最终像素位置。结算金框由 `.settlement-frame` 绘制，和卡框贴图分别验证。 [结算金框样式](../52Game_unityGUI/Assets/BattleUI/Resources/BattleView.uss) |
 
 ## 验收与交付
 
@@ -48,4 +48,4 @@
 | `1280 × 720`，正常手牌与奖励页 | 对照大小两种卡面。查看轮廓、装饰细节、横幅位置及内框开口，确认大卡仍清晰。 |
 | 拖拽与回落 | 缩放变化中观察轮廓是否闪跳，落定后核对三个图层的对齐。 |
 
-首轮交母版与小尺寸透明 PNG、原版和试验版的同尺寸截图，并记录各层的实际输出像素、过滤设置与采用方案。截图放到同级 `52GameTest`。基线见 [紧凑队列](C:/Users/Amazi/Desktop/52GameTest/UIReview/FrameTitles/text-autofit-compact.png)、[正常手牌](C:/Users/Amazi/Desktop/52GameTest/UIReview/FrameTitles/economy-card-variants.png) 和 [奖励卡](C:/Users/Amazi/Desktop/52GameTest/UIReview/FrameTitles/Rewards/reward-card-choice.png)。
+首轮交母版与小尺寸透明 PNG、原版和试验版的同尺寸截图，并记录各层的实际输出像素、过滤设置与采用方案。截图放到工作区内层 `52GameTest/52GameTest` 的 `UIReview/`。 [紧凑队列基线](../../52GameTest/52GameTest/UIReview/FrameTitles/text-autofit-compact.png) · [正常手牌基线](../../52GameTest/52GameTest/UIReview/FrameTitles/economy-card-variants.png) · [奖励卡基线](../../52GameTest/52GameTest/UIReview/FrameTitles/Rewards/reward-card-choice.png)

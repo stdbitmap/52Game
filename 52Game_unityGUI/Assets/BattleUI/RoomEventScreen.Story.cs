@@ -30,7 +30,12 @@ namespace Game.UnityUI
 
             var actions = Element("story-playback-actions");
             var showAll = StoryPlayback.ShowAllButton();
+            var continueButton = Button("继续", "room-event-primary story-playback-continue", "room-story-continue",
+                () => OpenChoices(intro));
+            continueButton.style.display = DisplayStyle.None;
+            continueButton.SetEnabled(false);
             actions.Add(showAll);
+            actions.Add(continueButton);
             page.Add(actions);
             UiArt.AddFrame(page, 7f, bright: true);
             intro.schedule.Execute(() =>
@@ -38,12 +43,17 @@ namespace Game.UnityUI
                 if (showAll.resolvedStyle.display != DisplayStyle.None)
                     showAll.Focus();
             }).StartingIn(270);
-            StoryPlayback.Play(intro, scroll, showAll, _audio, () => OpenChoices(intro), startDelay: 265, linger: 660);
+            StoryPlayback.Play(intro, scroll, showAll, _audio, () =>
+            {
+                continueButton.style.display = DisplayStyle.Flex;
+                continueButton.SetEnabled(true);
+                continueButton.Focus();
+            }, startDelay: 265, linger: 0);
         }
 
         private void OpenChoices(VisualElement intro)
         {
-            if (_root == null || intro.parent != _root)
+            if (_root == null || intro.parent != _root || intro.ClassListContains("is-leaving"))
                 return;
 
             _run.MarkCurrentBriefingSeen();

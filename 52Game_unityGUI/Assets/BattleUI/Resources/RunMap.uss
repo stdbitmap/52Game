@@ -675,6 +675,14 @@
 .run-battle-intro-title { margin: 0 0 16px 0; font-size: 34px; white-space: normal; -unity-font-style: bold; }
 .run-battle-intro-briefing { min-height: 0; max-height: 340px; margin-bottom: 16px; }
 .run-battle-intro-copy { margin: 0 8px 12px 0; font-size: 16px; -unity-paragraph-spacing: 6px; white-space: normal; }
+.run-encounter-choices { padding-top: 8px; }
+.run-encounter-choice {
+    align-self: stretch;
+    min-height: 36px;
+    margin: 2px 8px 5px 0;
+    -unity-text-align: middle-left;
+    white-space: normal;
+}
 .run-battle-intro-enter { align-self: flex-start; min-width: 130px; }
 #run-battle-intro-enter {
     background-color: #ffffff;

@@ -281,7 +281,7 @@ namespace Game.Core
         public RunDefinition WithRevisedRouteContent(IEnumerable<(RunLevelDefinition Room, RouteStage Stages)> rooms,
             IEnumerable<StarterSet> starters)
         {
-            var route = new RunRouteDefinition(rooms, Route.OrdinaryTarget);
+            var route = new RunRouteDefinition(rooms, Route.OrdinaryTarget, Route.StageIntro);
             var stories = route.Rooms.Where(entry => entry.Room.Kind == MapRoomKind.Event).Select(entry => entry.Room.Story);
             return NextRevision(null, UseRewardPackages, route: route, starterSets: starters, stories: stories);
         }
@@ -299,7 +299,8 @@ namespace Game.Core
             RunLevelDefinition ReviseLevel(RunLevelDefinition room) => room.WithStory(ReviseStory(room.Story));
 
             var route = Route == null ? null
-                : new RunRouteDefinition(Route.Rooms.Select(entry => (ReviseLevel(entry.Room), entry.Stages)), Route.OrdinaryTarget);
+                : new RunRouteDefinition(Route.Rooms.Select(entry => (ReviseLevel(entry.Room), entry.Stages)),
+                    Route.OrdinaryTarget, Route.StageIntro);
             return NextRevision(Levels.Count == 0 ? null : Levels.Select(ReviseLevel), UseRewardPackages, route: route,
                 starterSets: StarterSets.Select(set => new StarterSet(set.Name, set.Cards.Select(revise), ReviseChoice(set.OpeningChoice))),
                 commonCards: CommonCards.Select(revise), rareCards: RareCards.Select(revise), stories: Stories.Select(ReviseStory));
@@ -436,7 +437,11 @@ namespace Game.Core
         public bool UpgradesRepeatedBonuses => _definition.UpgradeRepeatedBonuses;
         public int GetFacilityLevel(string id) => _facilities.Count(bonus => bonus.Id == id);
         public PlayerDeck Deck => State.Deck;
-        public IBattleSession Battle => (ActiveEvent as BattleRoomEvent)?.Battle;
+        public IBattleSession Battle => PendingEncounterDecision == null ? (ActiveEvent as BattleRoomEvent)?.Battle : null;
+        public BattleSnapshot EncounterPreview => (ActiveEvent as BattleRoomEvent)?.Battle.Snapshot;
+        public StoryDefinition PendingEncounterDecision => Phase == RunPhase.Encounter && EncounterDecision == null
+            ? CurrentLevel?.EncounterDecision : null;
+        public StoryChoice EncounterDecision { get; private set; }
         public bool EncounterLossEndsRun => Phase == RunPhase.Encounter && Battle?.Snapshot.Phase == BattlePhase.Lost
             && State.Funds <= (IsGradedFinalEncounter ? 0 : EncounterFailureCost);
         public ScenarioTerms Scenario => _definition.Scenario;
@@ -452,6 +457,8 @@ namespace Game.Core
         public RunLevelDefinition CurrentLevel => GetLevel(CurrentRoom);
         public string CurrentBriefing => CurrentLevel is RunLevelDefinition level
             ? ResolveStoryText(level.Story.Description, level.ConditionalBriefing) : null;
+        public string CurrentStageIntro => CurrentRoom?.Floor is 11 or 21
+            ? _definition.Route?.StageIntro?.Invoke(RunMap.StageForFloor(CurrentRoom.Floor)) : null;
 
         public bool HasStoryFlag(string flag) => _storyFlags.Contains(flag);
 
@@ -529,6 +536,7 @@ namespace Game.Core
                     break;
                 case MapRoomKind.Battle:
                 case MapRoomKind.Boss:
+                    EncounterDecision = null;
                     var challenge = _definition.CreateEncounter(_chosenStarter, room, Seed);
                     _rawBattle = new BattleSession(challenge, _random, Deck, useHandLimit,
                         openingBenefit: BonusTotal(FacilityEffect.OpeningBenefit),
@@ -583,6 +591,19 @@ namespace Game.Core
 
         public bool CompleteEncounter() => CompleteEncounter(offerBossReward: true);
 
+        public bool ChooseEncounterDecision(int index)
+        {
+            var decision = PendingEncounterDecision;
+            if (decision == null || index < 0 || index >= decision.Choices.Count)
+                return false;
+
+            EncounterDecision = decision.Choices[index];
+            ApplyStoryFlags(EncounterDecision);
+            Record(RunActionKind.ChooseEncounterDecision, index, 0);
+            MarkCheckpoint();
+            return true;
+        }
+
         private int EncounterFailureCost => CurrentRoom.Kind == MapRoomKind.Boss
             ? State.Funds : Math.Max(0, _definition.BattleFailureCost - BonusTotal(FacilityEffect.LossProtection));
 
@@ -594,7 +615,7 @@ namespace Game.Core
 
         private bool CompleteEncounter(bool offerBossReward)
         {
-            if (Phase != RunPhase.Encounter || Battle.Snapshot.Phase == BattlePhase.Planning)
+            if (Battle == null || Battle.Snapshot.Phase == BattlePhase.Planning)
             {
                 return false;
             }
@@ -913,6 +934,11 @@ namespace Game.Core
         {
             var candidates = cards.GroupBy(card => card.Id, StringComparer.Ordinal).Select(group => group.First()).ToList();
             _random.Shuffle(candidates);
+            if (level?.RewardCardGroups.Count > 0)
+            {
+                AddThemedRewardOptions(candidates, choicesPerOption, offered, level);
+                return;
+            }
             if (level?.PreferredRewardCards.Count > 0)
             {
                 var preferred = new HashSet<string>(level.PreferredRewardCards, StringComparer.Ordinal);
@@ -930,6 +956,29 @@ namespace Game.Core
                 var details = RewardActionDetailsAt(level, option);
                 offered.Add(new RunReward(hasWrittenAction ? actionNames[option] : approach.Title,
                     details.Description ?? (hasWrittenAction ? null : approach.Description), choices, details.Outcome));
+            }
+        }
+
+        private static void AddThemedRewardOptions(List<CardDefinition> candidates, int size,
+            List<RunReward> offered, RunLevelDefinition level)
+        {
+            // 先给每个行动保留对应的牌，再用已洗好的奖励池补足。
+            var groups = level.RewardCardGroups.Select(group => candidates.Where(card => group.Contains(card.Id))
+                .Take(size).ToList()).ToArray();
+            var unassigned = candidates.Where(card => !groups.Any(group => group.Contains(card))).ToList();
+            for (int index = 0; index < groups.Length; index++)
+            {
+                var group = groups[index];
+                int fill = Math.Max(0, size - group.Count);
+                var extra = unassigned.Take(fill).ToArray();
+                group.AddRange(extra);
+                unassigned.RemoveRange(0, extra.Length);
+                group.AddRange(candidates.Where(card => !group.Contains(card)).Take(size - group.Count).ToArray());
+                if (group.Count == 0)
+                    continue;
+
+                var details = RewardActionDetailsAt(level, index);
+                offered.Add(new RunReward(level.RewardActionNames[index], details.Description, group, details.Outcome));
             }
         }
 

@@ -51,6 +51,8 @@ namespace Game.UnityUI
                 narrative = story?.Description ?? (kind is MapRoomKind.Start or MapRoomKind.Battle or MapRoomKind.Boss
                     ? run.Scenario.Text.Briefing : "你在行动站与现场联络人碰面，清点这一站的交接材料，商量接下来的安排。");
             }
+            if (!victory && run.CurrentStageIntro is string stageIntro)
+                narrative = stageIntro + "\n\n" + narrative;
             string[] hints = story == null ? Array.Empty<string>() : story.Choices
                 .Where(choice => !string.IsNullOrWhiteSpace(choice.CommitmentHint))
                 .Select(choice => $"{choice.Name} · {choice.CommitmentHint}").ToArray();

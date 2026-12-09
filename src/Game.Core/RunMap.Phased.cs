@@ -20,10 +20,11 @@ namespace Game.Core
             new Dictionary<(RouteStage, MapRoomKind), RunLevelDefinition[]>();
 
         public RunRouteDefinition(IEnumerable<(RunLevelDefinition Room, RouteStage Stages)> rooms,
-            Func<int, int, long?> ordinaryTarget = null)
+            Func<int, int, long?> ordinaryTarget = null, Func<RouteStage, string> stageIntro = null)
         {
             Rooms = Array.AsReadOnly((rooms ?? throw new ArgumentNullException(nameof(rooms))).ToArray());
             OrdinaryTarget = ordinaryTarget;
+            StageIntro = stageIntro;
             foreach (var kind in new[] { MapRoomKind.Start, MapRoomKind.RareReward, MapRoomKind.Boss })
             {
                 var anchors = Rooms.Where(item => item.Room.Kind == kind).Select(item => item.Room).ToArray();
@@ -46,6 +47,7 @@ namespace Game.Core
 
         public IReadOnlyList<(RunLevelDefinition Room, RouteStage Stages)> Rooms { get; }
         internal Func<int, int, long?> OrdinaryTarget { get; }
+        internal Func<RouteStage, string> StageIntro { get; }
 
         internal IReadOnlyList<RunLevelDefinition> Candidates(int floor, MapRoomKind kind) =>
             _pools[(kind is MapRoomKind.Start or MapRoomKind.RareReward or MapRoomKind.Boss

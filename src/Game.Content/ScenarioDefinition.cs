@@ -48,16 +48,16 @@ namespace Game.Content
                     defeatTitle: "民意已耗尽"), healthName: "民意", bonusName: "方案"),
                 "巡护补给", "巡护站收到了补种和监测用的备用物资。",
                 "联合巡护", "附近的巡护队有一项付费任务，并带来了近期的监测记录。")),
-            Create(new ScenarioTerms("culture", "文化", "文化点", "博物馆", new ScenarioText(
+            BambooScenario.Create(Create(new ScenarioTerms("culture", "文化", "文化点", "博物馆", new ScenarioText(
                     "整理地方档案和藏品，积累文化点，为联合展览做准备。",
                     routeTitle: "策展路线", battleTitle: "展陈筹备", bossTitle: "联合展览", victoryTitle: "联合展览开幕")),
                 "展务物资", "馆方送来了一批备用的展陈物资。",
-                "馆际合作", "合作馆正在寻找短期协作者，也开放了一批可付费查阅的档案。"),
-            Create(new ScenarioTerms("economy", "经济", "经济点", "子公司", new ScenarioText(
+                "馆际合作", "合作馆正在寻找短期协作者，也开放了一批可付费查阅的档案。")),
+            HardwareScenario.Create(Create(new ScenarioTerms("economy", "经济", "经济点", "子公司", new ScenarioText(
                     "推进经营项目，积累经济点，并提交本期经营成果。",
                     routeTitle: "经营路线", battleTitle: "经营项目", bossTitle: "经营评审", victoryTitle: "经营评审通过")),
                 "调拨物资", "业务站收到了可供项目使用的一批备用物资。",
-                "商业合作", "附近的合作方有一份短期订单，并出售一份市场调查资料。")
+                "商业合作", "附近的合作方有一份短期订单，并出售一份市场调查资料。"))
         });
 
         internal static IReadOnlyList<ScenarioTerms> Terms { get; } = Array.AsReadOnly(All.Select(item => item.Terms).ToArray());
