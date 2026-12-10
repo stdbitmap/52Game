@@ -154,7 +154,8 @@ namespace Game.Core
             bool useRewardPackages = false,
             RunRouteDefinition route = null,
             bool manualPlans = false,
-            long partialBenefitTarget = 0)
+            long partialBenefitTarget = 0,
+            int battleRareCardChancePercent = 0)
         {
             Scenario = scenario ?? throw new ArgumentNullException(nameof(scenario));
             StarterSets = Copy(starterSets, nameof(starterSets));
@@ -190,6 +191,10 @@ namespace Game.Core
             {
                 throw new ArgumentException("The removal reward must let the player remove a card.", nameof(rareCardRemoval));
             }
+            if (battleRareCardChancePercent is < 0 or > 100)
+            {
+                throw new ArgumentOutOfRangeException(nameof(battleRareCardChancePercent));
+            }
 
             ContentRevision = contentRevision;
             TotalBenefitTarget = totalBenefitTarget;
@@ -204,6 +209,7 @@ namespace Game.Core
             RareCardRemoval = rareCardRemoval;
             UseRewardPackages = useRewardPackages;
             ManualPlans = manualPlans;
+            BattleRareCardChancePercent = battleRareCardChancePercent;
 
             if (StarterSets.Count == 0)
             {
@@ -269,6 +275,7 @@ namespace Game.Core
         internal RunReward RareCardRemoval { get; }
         internal bool UseRewardPackages { get; }
         internal bool ManualPlans { get; }
+        internal int BattleRareCardChancePercent { get; }
 
         public RunDefinition WithRevisedLevels(IEnumerable<RunLevelDefinition> levels) =>
             NextRevision(levels, UseRewardPackages);
@@ -290,28 +297,42 @@ namespace Game.Core
             RunRouteDefinition route) => NextRevision(null, useRewardPackages: true, route: route ?? throw new ArgumentNullException(nameof(route)),
                 commonFacilities: commonPlans, rareFacilities: rarePlans, manualPlans: true);
 
-        public RunDefinition WithRevisedCards(Func<CardDefinition, CardDefinition> revise)
+        public RunDefinition WithRevisedCards(Func<CardDefinition, CardDefinition> revise) => WithRevisedContent(revise);
+
+        public RunDefinition WithPlaytestFeedback(Func<CardDefinition, CardDefinition> reviseCard,
+            Func<RunLevelDefinition, RunLevelDefinition> reviseRoom, ScenarioTerms scenario) =>
+            WithRevisedContent(reviseCard, reviseRoom, scenario, battleRareCardChancePercent: 5);
+
+        private RunDefinition WithRevisedContent(Func<CardDefinition, CardDefinition> reviseCard,
+            Func<RunLevelDefinition, RunLevelDefinition> reviseRoom = null, ScenarioTerms scenario = null,
+            int? battleRareCardChancePercent = null)
         {
-            StoryChoice ReviseChoice(StoryChoice choice) => choice?.Card == null ? choice : choice.WithCard(revise(choice.Card));
+            StoryChoice ReviseChoice(StoryChoice choice) => choice?.Card == null ? choice : choice.WithCard(reviseCard(choice.Card));
             StoryDefinition ReviseStory(StoryDefinition story) => story.FixedCard == null
                 ? new StoryDefinition(story.Name, story.Description, story.Choices.Select(ReviseChoice), story.RandomCardChoiceIndex)
-                : StoryDefinition.WithFixedCard(story.Name, story.Description, revise(story.FixedCard), story.FixedOutcome);
-            RunLevelDefinition ReviseLevel(RunLevelDefinition room) => room.WithStory(ReviseStory(room.Story));
+                : StoryDefinition.WithFixedCard(story.Name, story.Description, reviseCard(story.FixedCard), story.FixedOutcome);
+            RunLevelDefinition ReviseLevel(RunLevelDefinition room)
+            {
+                var revised = reviseRoom == null ? room : reviseRoom(room);
+                return revised.WithStory(ReviseStory(revised.Story));
+            }
 
             var route = Route == null ? null
                 : new RunRouteDefinition(Route.Rooms.Select(entry => (ReviseLevel(entry.Room), entry.Stages)),
                     Route.OrdinaryTarget, Route.StageIntro);
             return NextRevision(Levels.Count == 0 ? null : Levels.Select(ReviseLevel), UseRewardPackages, route: route,
-                starterSets: StarterSets.Select(set => new StarterSet(set.Name, set.Cards.Select(revise), ReviseChoice(set.OpeningChoice))),
-                commonCards: CommonCards.Select(revise), rareCards: RareCards.Select(revise), stories: Stories.Select(ReviseStory));
+                starterSets: StarterSets.Select(set => new StarterSet(set.Name, set.Cards.Select(reviseCard), ReviseChoice(set.OpeningChoice))),
+                commonCards: CommonCards.Select(reviseCard), rareCards: RareCards.Select(reviseCard), stories: Stories.Select(ReviseStory),
+                scenario: scenario, battleRareCardChancePercent: battleRareCardChancePercent);
         }
 
         private RunDefinition NextRevision(IEnumerable<RunLevelDefinition> levels, bool useRewardPackages,
             long? goal = null, RunRouteDefinition route = null, IEnumerable<FacilityDefinition> commonFacilities = null,
             IEnumerable<FacilityDefinition> rareFacilities = null, bool? manualPlans = null, IEnumerable<StarterSet> starterSets = null,
             IEnumerable<CardDefinition> commonCards = null, IEnumerable<CardDefinition> rareCards = null,
-            IEnumerable<StoryDefinition> stories = null) => new RunDefinition(
-            Scenario, starterSets ?? StarterSets, commonCards ?? CommonCards, rareCards ?? RareCards,
+            IEnumerable<StoryDefinition> stories = null, ScenarioTerms scenario = null, int? battleRareCardChancePercent = null) =>
+            new RunDefinition(
+            scenario ?? Scenario, starterSets ?? StarterSets, commonCards ?? CommonCards, rareCards ?? RareCards,
             commonFacilities ?? CommonFacilities, rareFacilities ?? RareFacilities,
             battleTurnLimit: BattleTurnLimit, battleBenefitTarget: BattleBenefitTarget,
             bossTurnLimit: BossTurnLimit, bossBenefitTarget: BossBenefitTarget, cardsPerTurn: CardsPerTurn,
@@ -322,7 +343,7 @@ namespace Game.Core
             upgradeRepeatedBonuses: UpgradeRepeatedBonuses, chargeHealthEachTurn: ChargeHealthEachTurn,
             openingTargetReduction: OpeningTargetReduction, rareCardRemoval: RareCardRemoval,
             useRewardPackages: useRewardPackages, route: route ?? Route, manualPlans: manualPlans ?? ManualPlans,
-            partialBenefitTarget: PartialBenefitTarget);
+            partialBenefitTarget: PartialBenefitTarget, battleRareCardChancePercent: battleRareCardChancePercent ?? BattleRareCardChancePercent);
 
         internal ChallengeDefinition CreateEncounter(StarterSet starter, MapRoom room, long seed)
         {
@@ -660,6 +681,8 @@ namespace Game.Core
                 if (UsesRewardPackages)
                 {
                     PrepareRewardPackages(recovery);
+                    if (CurrentRoom.Kind == MapRoomKind.Battle && !IsPractice)
+                        OfferBattleRareCard();
                     MarkCheckpoint();
                 }
             }
@@ -933,6 +956,38 @@ namespace Game.Core
 
             ActiveEvent = new RewardRoomEvent(room, offered, rare, showCardChoices: cardChoices > 2 && !_definition.GroupRewardOptions);
             Phase = RunPhase.ChooseReward;
+        }
+
+        private void OfferBattleRareCard()
+        {
+            int chance = _definition.BattleRareCardChancePercent;
+            if (chance == 0 || _definition.RareCards.Count == 0 || _random.Next(100) >= chance)
+                return;
+
+            var drafts = RewardPackages.SelectMany((package, packageIndex) => package.Items
+                .Select((item, itemIndex) => (Item: item, PackageIndex: packageIndex, ItemIndex: itemIndex)))
+                .Where(entry => entry.Item.Kind == RewardItemKind.ChooseCard).ToArray();
+            if (drafts.Length == 0)
+                return;
+
+            var offeredIds = new HashSet<string>(RewardPackages.SelectMany(package => package.Items)
+                .SelectMany(item => item.Card == null ? item.Candidates : new[] { item.Card })
+                .Select(card => card.Id), StringComparer.Ordinal);
+            var rareCards = _definition.RareCards.Where(card => !offeredIds.Contains(card.Id)).ToArray();
+            if (rareCards.Length == 0)
+                return;
+
+            // 方案包可以复用一组普通卡，只替换选中的一个奖励包里的候选牌。
+            var (draft, packageIndex, itemIndex) = drafts[_random.Next(drafts.Length)];
+            var candidates = draft.Candidates.ToArray();
+            candidates[candidates.Length - 1] = rareCards[_random.Next(rareCards.Length)];
+            var packages = RewardPackages.ToArray();
+            var package = packages[packageIndex];
+            var items = package.Items.ToArray();
+            items[itemIndex] = new RewardItem(draft.Kind, candidates: Array.AsReadOnly(candidates));
+            packages[packageIndex] = new RewardPackage(package.Title, package.Description, package.Outcome,
+                items, package.CommitmentHint, package.StoryChoice);
+            RewardPackages = Array.AsReadOnly(packages);
         }
 
         private void AddCardRewardOptions(List<CardDefinition> cards, int choicesPerOption, List<RunReward> offered,
