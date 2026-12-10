@@ -258,11 +258,15 @@ namespace Game.Core
 
         partial void Record(RunActionKind kind, int value, int slotIndex)
         {
-            _journal.Add(new RunAction(kind, value, slotIndex));
+            if (!IsPractice)
+                _journal.Add(new RunAction(kind, value, slotIndex));
         }
 
         private void MarkCheckpoint()
         {
+            if (IsPractice)
+                return;
+
             _lastCheckpointActionCount = _journal.Count;
             bool startsPhase = HasGradedEnding && (Phase == RunPhase.ChooseStarter && _journal.Count == 1
                 || Phase == RunPhase.Map && Map.HasStages

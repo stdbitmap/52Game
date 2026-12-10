@@ -10,6 +10,7 @@
 - Unity 的 `Packages/manifest.json` 通过 `file:../../src` 引用 `com.game52.battle`。新 Unity 资源要带同名 `.meta`，现有资源保留 GUID。移动验证工程时保留这个相对路径。
 - 正式工作区有未提交改动和新增文件。接手时继续在这一工作区开发。旧的五槽之前方案只作历史参考，现行玩法与接口见 [卡牌模型](docs/card-model.md)。
 - 科技、文化、经济的内容开发入口见 [项目概况与剧本开发工作流](docs/scenario-development-workflow.md)。
+- 主菜单的「新手教程」进入独立五层练习。路线复用正式地图、挑战与奖励界面，覆盖排牌顺序、生命消耗、获取与花费 Insight、领卡和手动获取方案。练习进度和正式存档分开。[教程配置](src/Game.Content/BattleTutorial.cs)
 
 ## 当前规则与代码入口
 

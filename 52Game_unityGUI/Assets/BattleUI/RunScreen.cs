@@ -223,7 +223,7 @@ namespace Game.UnityUI
             }
 
             _run = run;
-            if (_run != null)
+            if (_run != null && !_run.IsPractice)
             {
                 _run.CheckpointCreated += SaveCheckpoint;
             }
@@ -355,8 +355,14 @@ namespace Game.UnityUI
                 var header = Element("run-header");
                 _mapShell.Add(header);
                 RenderMapHeader(header);
-                RenderMap(_mapShell);
-                if (_run.Scenario.Id == "ecology" && (_run.Phase is RunPhase.Won or RunPhase.Lost))
+                bool practiceEnded = _run.IsPractice && (_run.Phase is RunPhase.Won or RunPhase.Lost);
+                if (!practiceEnded)
+                    RenderMap(_mapShell);
+                if (practiceEnded)
+                {
+                    RenderTutorialResult(_mapShell);
+                }
+                else if (_run.Scenario.Id == "ecology" && (_run.Phase is RunPhase.Won or RunPhase.Lost))
                 {
                     RenderEcologyEnding();
                 }
@@ -388,7 +394,7 @@ namespace Game.UnityUI
         {
             var identity = Element("run-header-side");
             header.Add(identity);
-            identity.Add(Button("退出", "run-button run-back", "run-exit", ReturnToMenu));
+            identity.Add(Button(_run.IsPractice ? "退出教程" : "退出", "run-button run-back", "run-exit", ReturnToMenu));
 
             var title = Element("run-header-title");
             title.Add(Label(_run.Scenario.Text.RouteTitle, "run-title"));
@@ -748,6 +754,7 @@ namespace Game.UnityUI
                 menu.Add(Button("放弃存档", "run-button run-menu-action", "discard-save",
                     () => ShowMenuPage(MenuPage.DiscardSave)));
             }
+            menu.Add(Button("新手教程", "run-button run-menu-action", "new-player-tutorial", StartTutorial));
             menu.Add(Button("卡牌图鉴", "run-button run-menu-action", "open-card-catalog", OpenCardCatalog));
 #if UNITY_EDITOR || GAME52_TEST_LEVEL
             if (BattleScreen.CanOpenTestLevel())
@@ -976,9 +983,16 @@ namespace Game.UnityUI
             heading.Add(legend);
             legend.Add(Label("可进入", "run-legend-available"));
             legend.Add(Label("已到达", "run-legend-visited"));
-            var seed = Label($"种子 {_run.Seed.ToString(CultureInfo.InvariantCulture)}", "run-seed", "run-seed");
-            seed.tooltip = "用于重现本局地图和随机结果";
-            legend.Add(seed);
+            if (_run.IsPractice)
+            {
+                mapPanel.Add(Label(TutorialMapHint(), "run-tutorial-hint", "run-tutorial-hint"));
+            }
+            else
+            {
+                var seed = Label($"种子 {_run.Seed.ToString(CultureInfo.InvariantCulture)}", "run-seed", "run-seed");
+                seed.tooltip = "用于重现本局地图和随机结果";
+                legend.Add(seed);
+            }
 
             var scroll = new ScrollView(ScrollViewMode.Vertical) { name = "run-map-scroll" };
             scroll.AddToClassList("run-map-scroll");
@@ -1544,7 +1558,8 @@ namespace Game.UnityUI
             // 激活对象会触发 BattleScreen.OnEnable，先绑定本局的战斗再激活界面。
             _battleObject.SetActive(false);
             var battle = _battleObject.AddComponent<BattleScreen>();
-            battle.BindEncounter(_run.Battle, EncounterTitle(), FinishEncounter, battleBackground, _run, _audio);
+            battle.BindEncounter(_run.Battle, EncounterTitle(), FinishEncounter, battleBackground, _run, _audio,
+                _run.IsPractice ? ExitTutorialBattle : null);
             _battleObject.SetActive(true);
             _audio?.PlayMusic(GameMusicCue.Battle, _run.Scenario.Id);
         }
@@ -1559,9 +1574,7 @@ namespace Game.UnityUI
             // 先提交结果和对应存档，再播放场景交接。
             _battleObject.GetComponent<BattleScreen>().PlayExit(() =>
             {
-                _battleObject.SetActive(false);
-                Destroy(_battleObject);
-                _battleObject = null;
+                CloseBattleView();
                 if (RoomEventScreen.Supports(_run.Phase))
                 {
                     _root.style.display = DisplayStyle.Flex;
@@ -1573,6 +1586,13 @@ namespace Game.UnityUI
                     RestoreMap();
                 }
             });
+        }
+
+        private void CloseBattleView()
+        {
+            _battleObject.SetActive(false);
+            Destroy(_battleObject);
+            _battleObject = null;
         }
 
         private void ReturnToMenu()

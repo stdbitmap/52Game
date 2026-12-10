@@ -250,6 +250,12 @@
     white-space: normal;
 }
 .goal-reached .feedback, .state-won .feedback { color: var(--accent); }
+.feedback.tutorial-feedback {
+    border-left-width: 3px;
+    border-left-color: #d5bf85;
+    color: #f3ebd5;
+    font-size: 14px;
+}
 .feedback.is-error, .state-lost .feedback { color: #ffb7a3; }
 .is-playing-settlement .feedback {
     min-height: 37px;

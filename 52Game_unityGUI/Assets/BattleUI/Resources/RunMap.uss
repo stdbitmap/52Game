@@ -350,6 +350,28 @@
     -unity-text-align: middle-center;
 }
 
+.run-tutorial-hint {
+    margin: 5px 0;
+    padding: 6px 10px;
+    border-left-width: 2px;
+    border-left-color: #c4ad70;
+    background-color: #283330;
+    color: #f2ebd9;
+    font-size: 14px;
+    white-space: normal;
+}
+
+.run-tutorial-summary {
+    width: 94%;
+    max-width: 660px;
+    align-self: center;
+    padding: 16px 22px;
+    margin-top: 12px;
+}
+
+.run-tutorial-actions { flex-direction: row; flex-wrap: wrap; margin-top: 10px; }
+.run-tutorial-actions .run-button { margin-right: 8px; }
+
 .run-status {
     flex-shrink: 0;
     justify-content: space-between;

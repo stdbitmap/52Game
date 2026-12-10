@@ -68,6 +68,25 @@ namespace Game.Core
 
         public static RunMap Generate(RunRandom random) => Generate(random, Array.Empty<RunLevelDefinition>(), compactRoutes: true);
 
+        internal static RunMap CreatePracticeMap(RunLevelDefinition[] rooms)
+        {
+            if (rooms == null || rooms.Length < 2 || rooms[0]?.Kind != MapRoomKind.Start)
+                throw new ArgumentException("A practice route needs a starting room and at least one following room.", nameof(rooms));
+
+            var layers = new IReadOnlyList<MapRoom>[rooms.Length];
+            for (int index = 0; index < rooms.Length; index++)
+            {
+                var room = rooms[index];
+                int floor = index + 1;
+                var exits = new List<int>();
+                if (floor < rooms.Length)
+                    exits.Add(floor + 1);
+                layers[index] = Array.AsReadOnly(new[] { new MapRoom(floor, floor, CenterColumn,
+                    room.Kind, exits, horizontalPosition: 0.5f, content: room) });
+            }
+            return new RunMap(layers);
+        }
+
         internal static RunMap Generate(RunRandom random, IReadOnlyList<RunLevelDefinition> levels, bool compactRoutes)
         {
             if (random == null)

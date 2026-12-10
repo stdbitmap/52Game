@@ -68,6 +68,7 @@ namespace Game.UnityUI
         private Button _restart;
         private Button _continue;
         private System.Action _onEncounterFinished;
+        private System.Action _onPracticeExit;
         private string _encounterTitle;
         private Texture2D _encounterBackground;
         private Sprite _battleBackdrop;
@@ -86,7 +87,8 @@ namespace Game.UnityUI
         /// <summary>在启用本组件前传入地图房间的战斗，沿用该局牌组和随机序列。</summary>
         public void BindEncounter(
             IBattleSession session, string title, System.Action onFinished,
-            Texture2D encounterBackground = null, RunSession encounterRun = null, GameAudio audio = null)
+            Texture2D encounterBackground = null, RunSession encounterRun = null, GameAudio audio = null,
+            System.Action onPracticeExit = null)
         {
             _session = session ?? throw new System.ArgumentNullException(nameof(session));
             _encounterTitle = title;
@@ -94,6 +96,7 @@ namespace Game.UnityUI
             _encounterBackground = encounterBackground;
             _encounterRun = encounterRun;
             _audio = audio;
+            _onPracticeExit = onPracticeExit;
         }
 
         private void OnEnable()
@@ -153,7 +156,7 @@ namespace Game.UnityUI
                 return;
             }
 
-            ApplyBattleBackdrop(_session.Snapshot.Scenario.Id);
+            ApplyBattleBackdrop(_encounterRun?.IsPractice == true ? "ecology" : _session.Snapshot.Scenario.Id);
             _screen.Q<Label>("battle-title").text = _encounterTitle;
             if (_encounterRun != null)
             {
@@ -163,6 +166,18 @@ namespace Game.UnityUI
             }
 
             _restart.style.display = DisplayStyle.None;
+            if (_onPracticeExit != null)
+            {
+                var exit = new Button(() =>
+                {
+                    PlayButtonSound();
+                    PlayExit(_onPracticeExit);
+                }) { text = "退出教程", name = "tutorial-exit-battle" };
+                exit.AddToClassList("battle-button");
+                exit.AddToClassList("restart-button");
+                _restart.parent.Insert(0, exit);
+                _feedback.AddToClassList("tutorial-feedback");
+            }
             Render(_session.Snapshot, animateHand: true, handDelay: 110);
             UiCurtain.Reveal(_screen);
         }
@@ -470,7 +485,9 @@ namespace Game.UnityUI
             _drawPileButton.text = $"抽牌堆 {snapshot.DrawCount}";
             _discardPileButton.text = $"弃牌堆 {snapshot.DiscardCount}";
             bool gradedFinal = _encounterRun?.IsGradedFinalEncounter == true;
-            SetFeedback(snapshot.Phase switch
+            bool guidedPractice = _encounterRun?.IsPractice == true
+                && (_encounterRun.State.Floor == BattleTutorial.FirstBattleFloor || !planning || snapshot.CanFinishEarly);
+            SetFeedback(guidedPractice ? BattleTutorial.Hint(snapshot) : snapshot.Phase switch
             {
                 BattlePhase.Won when gradedFinal => _encounterRun.CurrentLevel?.Aftermath ?? "最终挑战已结算。",
                 BattlePhase.Lost when gradedFinal && _encounterRun.State.Funds > 0 =>
@@ -883,7 +900,8 @@ namespace Game.UnityUI
             var details = new[] { $"「{definition.Name}」", keywords }
                 .Concat(definition.Effects.Select(effect => BattleScreenText.Effect(effect, benefitName)))
                 .Append(description);
-            _feedback.text = string.Join(" · ", details.Where(detail => !string.IsNullOrEmpty(detail)));
+            string cardHelp = string.Join(" · ", details.Where(detail => !string.IsNullOrEmpty(detail)));
+            _feedback.text = _encounterRun?.IsPractice == true ? $"{_feedbackMessage}\n{cardHelp}" : cardHelp;
             _feedback.RemoveFromClassList("is-error");
         }
 

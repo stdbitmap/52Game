@@ -412,14 +412,19 @@ namespace Game.Core
         {
         }
 
-        private RunSession(RunDefinition definition, RunRandom random, bool compactRoutes)
+        /// <summary>用真实的单局规则启动短练习，练习不会生成存档检查点。</summary>
+        public static RunSession CreatePractice(RunDefinition definition, RunRandom random, params RunLevelDefinition[] rooms) =>
+            new RunSession(definition, random, compactRoutes: true, practiceMap: RunMap.CreatePracticeMap(rooms));
+
+        private RunSession(RunDefinition definition, RunRandom random, bool compactRoutes, RunMap practiceMap = null)
         {
             _definition = definition ?? throw new ArgumentNullException(nameof(definition));
             _random = random ?? throw new ArgumentNullException(nameof(random));
             _compactRoutes = compactRoutes;
-            var map = definition.Route == null
+            IsPractice = practiceMap != null;
+            var map = practiceMap ?? (definition.Route == null
                 ? RunMap.Generate(_random, definition.Levels, _compactRoutes)
-                : RunMap.GeneratePhased(_random, definition.Route);
+                : RunMap.GeneratePhased(_random, definition.Route));
             State = new OperationState(map, definition.InitialFunds, definition.InitialInsight);
             Facilities = _facilities.AsReadOnly();
         }
@@ -427,6 +432,7 @@ namespace Game.Core
         public long Seed => _random.Seed;
         public OperationState State { get; }
         public RunMap Map => State.Map;
+        public bool IsPractice { get; }
         public RunPhase Phase { get; private set; } = RunPhase.Map;
         public MapRoom CurrentRoom => State.CurrentRoom;
         public RoomEvent ActiveEvent { get; private set; }
@@ -1001,7 +1007,8 @@ namespace Game.Core
             ActiveRewardReceipt = null;
             RewardPackages = Array.Empty<RewardPackage>();
             _revealedOptions.Clear();
-            Phase = State.Funds == 0 ? RunPhase.Lost : nextPhase;
+            bool finishedPractice = IsPractice && nextPhase == RunPhase.Map && CurrentRoom.NextRoomIds.Count == 0;
+            Phase = State.Funds == 0 ? RunPhase.Lost : finishedPractice ? RunPhase.Won : nextPhase;
             Record(action, value, 0);
             MarkCheckpoint();
         }
