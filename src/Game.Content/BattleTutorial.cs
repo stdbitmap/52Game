@@ -6,6 +6,8 @@ namespace Game.Content
     public static class BattleTutorial
     {
         public const int FirstBattleFloor = 2;
+        public const string EarlyFinishLesson = "提前完成可以省下剩余回合的生命消耗，正式挑战还有机会多一个方案奖励。继续结算能为全局目标多攒收益，按剩余生命和累计进度取舍。";
+        public const string RoutePlanningLesson = "路线规划要提前看后续连线，均衡安排挑战、抉择和奖励房，兼顾累计收益、生命和牌组成长。";
         private const string SupplyTopic = "补给";
 
         private static readonly CardDefinition Prepare = new CardDefinition(
@@ -91,7 +93,7 @@ namespace Game.Content
             if (snapshot.Phase == BattlePhase.Lost)
                 return "回合已用完。普通挑战失败会再扣 14 点生命。点击「继续」返回路线。";
             if (snapshot.CanFinishEarly)
-                return "已达到本场目标。点击「提前完成」，省下剩余回合的生命消耗。";
+                return "已达到本场目标。" + EarlyFinishLesson;
 
             int prepareSlot = -1;
             int handoverSlot = -1;

@@ -15,7 +15,7 @@ namespace Game.UnityUI
 
         private string TutorialMapHint() => _run.State.Floor switch
         {
-            0 => "地图从下往上走。点击亮起的「初始组」，领取练习牌组。",
+            0 => "地图从下往上走。点击亮起的「初始组」，领取练习牌组。\n" + BattleTutorial.RoutePlanningLesson,
             1 => "沿连线进入挑战。开打前看清收益目标、回合数和生命消耗。",
             2 => "沿连线进入抉择。这里可以补充生命，或复盘赚取 Insight。",
             3 => "进入奖励房。花 1 点 Insight 预览一个包，再练习领卡和获取方案。",
@@ -34,8 +34,8 @@ namespace Game.UnityUI
                 ? $"已获取「{_run.Facilities[0].Name}」。可以在右上角的「方案」查看效果。"
                 : "方案要在奖励清单里点「获取」。重新练习时可以试试带方案的奖励包。";
             result.Add(Label(plans, "run-tutorial-hint"));
-            result.Add(Label("正式路线也是沿亮起的连线前进。每场挑战的收益会累计到整局，生命耗尽时本局结束。",
-                "run-tutorial-hint"));
+            result.Add(Label(BattleTutorial.EarlyFinishLesson, "run-tutorial-hint", "run-tutorial-early-finish"));
+            result.Add(Label(BattleTutorial.RoutePlanningLesson, "run-tutorial-hint", "run-tutorial-route-planning"));
             var actions = Element("run-tutorial-actions");
             result.Add(actions);
             actions.Add(Button("返回主菜单", "run-button run-primary", "run-tutorial-menu", ReturnToMenu));
