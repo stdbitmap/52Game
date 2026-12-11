@@ -14,7 +14,7 @@
     color: var(--text);
     font-size: 14px;
 }
-.battle-backdrop, .battle-scrim, .arena-grid, .drag-layer, .pile-inspector {
+.battle-backdrop, .battle-scrim, .drag-layer, .pile-inspector {
     position: absolute;
     top: 0;
     right: 0;
@@ -420,7 +420,7 @@
 .keyword-emergency .card-keywords { color: #dfcdf4; }
 .rarity-rare .card-keywords { color: #f4cf8d; }
 .card-effect { color: #f3efdf; font-size: 11px; }
-.drag-ghost { position: absolute; width: 138px; height: 207px; border-color: var(--accent); opacity: 0.96; }
+.drag-ghost { position: absolute; top: 0; left: 0; transform-origin: 0 0; border-color: var(--accent); opacity: 0.96; }
 
 .battle-hud, .queue-panel, .settlement-panel, .battle-dock {
     transition-property: opacity, translate;
@@ -475,13 +475,13 @@
 .is-compact .mission-identity, .is-compact .turn-actions { min-width: 0; width: 211px; }
 .is-compact .screen-title { font-size: 23px; }
 .is-compact .round-block { width: 103px; margin-right: 12px; }
-.is-compact .hand-card, .is-compact .drag-ghost { width: 124px; height: 186px; }
+.is-compact .hand-card { width: 124px; height: 186px; }
 .is-compact .pile-buttons { width: 124px; }
 .is-short .battle-hud { min-height: 72px; padding-top: 2px; padding-bottom: 2px; }
 .is-short .queue-panel { width: 96%; padding: 4px 7px 5px 7px; }
 .is-short .queue-row { height: 189px; }
 .is-short .settlement-panel { height: 50px; }
 .is-short .battle-dock { height: 207px; margin-bottom: 6px; }
-.is-short .hand-card, .is-short .drag-ghost { width: 102px; height: 153px; }
+.is-short .hand-card { width: 102px; height: 153px; }
 .is-short .battle-card.has-scenario-frame { padding: 5px 5px 6px 5px; }
 .is-short .battle-card-body { margin-left: 4px; margin-right: 4px; padding: 2px 2px 1px 2px; }

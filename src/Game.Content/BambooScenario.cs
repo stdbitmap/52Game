@@ -377,7 +377,11 @@ namespace Game.Content
 
         internal static (string Title, string Narrative) Ending(RunSession run)
         {
-            var ending = run.EndingGrade switch
+            if (run.EndingOutcome == RunEndingOutcome.BossDefeat)
+                return ("撤下预售单",
+                    "答辩没拿到联合订单。送检的两批茶篮交期和做法对不上，评审只同意收下样件。你和小岑到门口撤下预售日期，把已经交了订金的人一个个叫回来，先办退款。\n\n" +
+                    "姚姨取走自己那只样篮时，指给师徒看哪段篮沿容易松。沈守竹把这句写进工序本，问小岑愿不愿意留下来做一批能按时交的小单。两人把用得上的那张桌擦干净了。");
+            var ending = GradedScenarioEnding.PresentationGrade(run) switch
             {
                 RunEndingGrade.S => ("下一双手",
                     "答辩后一个月，工坊第一次照公示的日期发齐两批货。姚姨来取茶篮，看见一只小篮还没收口，问是不是爷爷原先留着的那只。小岑说这是他的练习件，给下午来试工的人看。他把爷爷那只挪到旁边，让两只篮口朝上。沈守竹从门边找来一只凳子，坐下之前问小岑今天教什么。小岑指着手边的竹料说，先教人看它弯到哪里会起白痕。"),

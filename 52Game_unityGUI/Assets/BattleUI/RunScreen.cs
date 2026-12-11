@@ -304,7 +304,8 @@ namespace Game.UnityUI
             var cue = _run?.Phase switch
             {
                 null => GameMusicCue.Menu,
-                RunPhase.Won or RunPhase.Lost => GameMusicCue.Ending,
+                RunPhase.Lost when _run.UsesUnifiedEndings => GameMusicCue.Map,
+                RunPhase.Won or RunPhase.Lost or RunPhase.BossDefeatEnding => GameMusicCue.Ending,
                 _ => GameMusicCue.Map
             };
             _audio?.PlayMusic(cue, _run?.Scenario.Id);
@@ -362,6 +363,10 @@ namespace Game.UnityUI
                 {
                     RenderTutorialResult(_mapShell);
                 }
+                else if (_run.UsesUnifiedEndings && (_run.Phase is RunPhase.Won or RunPhase.Lost or RunPhase.BossDefeatEnding))
+                {
+                    RenderUnifiedEnding();
+                }
                 else if (_run.Scenario.Id == "ecology" && (_run.Phase is RunPhase.Won or RunPhase.Lost))
                 {
                     RenderEcologyEnding();
@@ -370,7 +375,7 @@ namespace Game.UnityUI
                 {
                     var ending = GradedScenarioEnding.ForRun(_run);
                     bool lost = _run.Phase == RunPhase.Lost;
-                    RenderTextEnding(ending.Title, ending.Narrative, lost, CreateGradedEndingArt(lost));
+                    RenderTextEnding(ending.Title, ending.Narrative, lost, CreateEndingArt(lost));
                 }
                 else if (_run.Phase == RunPhase.Lost)
                 {
@@ -491,18 +496,42 @@ namespace Game.UnityUI
                 panel.Add(illustration);
                 art.AddToClassList("run-technology-ending-image");
                 illustration.Add(art);
-                UiArt.AddFrame(illustration, 6f, bright: _run.EndingGrade == RunEndingGrade.S);
+                UiArt.AddFrame(illustration, 6f, bright: GradedScenarioEnding.PresentationGrade(_run) == RunEndingGrade.S);
                 content = Element("run-technology-ending-copy");
                 panel.Add(content);
             }
 
-            content.Add(Label(lost ? "失败结局" : $"{_run.EndingGrade} 级结局", "run-battle-intro-subtitle", "run-ending-grade"));
+            string label = _run.UsesUnifiedEndings ? _run.EndingOutcome switch
+            {
+                RunEndingOutcome.BossDefeat => "失败结局",
+                RunEndingOutcome.Standard => "普通结局",
+                RunEndingOutcome.Perfect => "完美结局",
+                _ => null
+            } : lost ? "失败结局" : $"{_run.EndingGrade} 级结局";
+            if (label != null)
+                content.Add(Label(label, "run-battle-intro-subtitle", "run-ending-grade"));
             content.Add(Label(title, "run-battle-intro-title", "run-result"));
-            content.Add(Label($"最终累计{_run.Scenario.BenefitName} {TotalBenefitProgress()}", "run-battle-intro-copy"));
-            var copy = CreateEndingScroll(narrative);
-            content.Add(copy);
-            if (lost)
-                AddDefeatReceipt(copy, "run-battle-intro-copy");
+            if (!lost || !_run.UsesUnifiedEndings)
+            {
+                content.Add(Label($"最终累计{_run.Scenario.BenefitName} {TotalBenefitProgress()}", "run-battle-intro-copy"));
+                if (_run.FinalEncounterScore is { } score)
+                {
+                    string result = score.Benefit >= score.Target ? "已通过" : "未通过";
+                    content.Add(Label($"最终挑战 {score.Benefit} / {score.Target} · {result}", "run-battle-intro-copy",
+                        "run-ending-boss-score"));
+                }
+            }
+            else
+            {
+                content.Add(Label($"{_run.Scenario.HealthName}已归零。", "run-battle-intro-copy"));
+            }
+            if (!string.IsNullOrEmpty(narrative))
+            {
+                var copy = CreateEndingScroll(narrative);
+                content.Add(copy);
+                if (lost)
+                    AddDefeatReceipt(copy, "run-battle-intro-copy");
+            }
             if (_saveNotice != null)
             {
                 content.Add(Label(_saveNotice, "run-save-notice"));
@@ -1064,6 +1093,8 @@ namespace Game.UnityUI
                     var chapter = _run.GetLevel(room);
                     roomButton.tooltip = chapter == null ? $"第 {room.Floor} 层 · {RoomName(room.Kind)}"
                         : $"第 {room.Floor} 层 · {chapter.Name}\n{LevelText.Subtitle(room.Kind, chapter)}";
+                    if (room.Kind == MapRoomKind.Reward && _run.RewardRoomRecovery > 0)
+                        roomButton.tooltip += $"\n选择奖励包可恢复最多 {_run.RewardRoomRecovery} 点{_run.Scenario.HealthName}。";
                     roomButton.style.left = Length.Percent(RoomPercent(room));
                     roomButton.style.top = FloorY(room.Floor);
                     string kindClass = room.Kind.ToString().ToLowerInvariant();
@@ -1451,10 +1482,15 @@ namespace Game.UnityUI
             var challenge = _run.EncounterPreview;
             content.Add(Label($"{challenge.TurnLimit} 回合 · 目标 {challenge.BenefitTarget} {challenge.Scenario.BenefitName}",
                 "run-battle-intro-subtitle", "run-encounter-target"));
-            if (_run.IsGradedFinalEncounter)
+            if (_run.IsUnifiedFinalEncounter)
             {
-                content.Add(Label($"战后{challenge.Scenario.HealthName}大于 0 即可通关，结局等级按累计{challenge.Scenario.BenefitName}评定。",
+                content.Add(Label($"战后仍存活时，未通过本场进入失败结局。通过后，累计{challenge.Scenario.BenefitName}达到 {_run.TotalBenefitTarget} 点进入完美结局，其余进入普通结局。",
                     "run-battle-intro-copy", "run-encounter-ending-rule"));
+            }
+            else if (_run.IsGradedFinalEncounter)
+            {
+                string rule = $"战后{challenge.Scenario.HealthName}大于 0 即可通关，结局等级按累计{challenge.Scenario.BenefitName}评定。";
+                content.Add(Label(rule, "run-battle-intro-copy", "run-encounter-ending-rule"));
             }
             if (_run.GetTurnHealthCost(1) > 0)
             {

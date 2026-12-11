@@ -7,7 +7,10 @@ namespace Game.UnityUI
     /// <summary>用当前剧本术语显示效果和命令失败原因。</summary>
     internal static class BattleScreenText
     {
-        internal static string Effect(CardEffect effect, string benefitName)
+        internal static string Effect(CardEffect effect, string benefitName) =>
+            DescribeEffect(effect, benefitName, nextTurn: false);
+
+        private static string DescribeEffect(CardEffect effect, string benefitName, bool nextTurn)
         {
             int amount = effect.Amount;
             string description = effect.Kind switch
@@ -20,11 +23,11 @@ namespace Game.UnityUI
                 CardEffectKind.Draw => $"抽 {amount} 张牌",
                 CardEffectKind.MoveCards => MoveDescription(effect),
                 CardEffectKind.CreateCards => $"生成 {amount} 张「{effect.Card.Name}」，放到{ZoneName(effect.Destination)}",
-                CardEffectKind.NextTurn => $"下回合开始时，{Effect(effect.Operation, benefitName)}",
+                CardEffectKind.NextTurn => NextTurnEffect(effect.Operation, benefitName, settled: false),
                 CardEffectKind.PushToQueue when effect.Source == CardEffectZone.DrawPile =>
                     $"从抽牌堆检索一张{MatchingCardName(effect)}，压入最左空槽",
                 CardEffectKind.PushToQueue => $"将{ZoneName(effect.Source)}的一张{MatchingCardName(effect)}压入最左空槽",
-                CardEffectKind.ChangeQueueCapacity => $"本回合队列容量 {amount:+0;-0;0}",
+                CardEffectKind.ChangeQueueCapacity => $"{(nextTurn ? "下" : "本")}回合队列容量 {amount:+0;-0;0}",
                 CardEffectKind.ResolveQueuedCard => "立即结算最左一张待结算牌",
                 _ => string.Empty
             };
@@ -41,6 +44,14 @@ namespace Game.UnityUI
             };
 
             return condition + description;
+        }
+
+        private static string NextTurnEffect(CardEffect operation, string benefitName, bool settled)
+        {
+            if (operation.Kind == CardEffectKind.ChangeQueueCapacity)
+                return (settled ? "已安排 · " : string.Empty) + DescribeEffect(operation, benefitName, nextTurn: true);
+
+            return (settled ? "已安排到下回合 · " : "下回合开始时，") + Effect(operation, benefitName);
         }
 
         internal static string SettledEffect(CardEffectResolution result, string benefitName, int capacity)
@@ -65,7 +76,7 @@ namespace Game.UnityUI
                     $"从{ZoneName(effect.Source)}移到{ZoneName(effect.Destination)} · {result.CardsMoved} 张{MatchingCardName(effect)}",
                 CardEffectKind.CreateCards => result.CardsCreated > 0
                     ? $"生成「{effect.Card.Name}」× {result.CardsCreated} · 放入{ZoneName(effect.Destination)}" : "未生成卡牌",
-                CardEffectKind.NextTurn => result.OperationsScheduled > 0 ? $"已安排到下回合 · {Effect(effect.Operation, benefitName)}"
+                CardEffectKind.NextTurn => result.OperationsScheduled > 0 ? NextTurnEffect(effect.Operation, benefitName, settled: true)
                     : "已到最后回合，未安排延期",
                 CardEffectKind.PushToQueue => "未压入队列",
                 CardEffectKind.ChangeQueueCapacity => result.QueueCapacityDelta != 0

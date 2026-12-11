@@ -13,7 +13,8 @@ namespace Game.Core
         ChooseReward,
         Won,
         Lost,
-        ChooseEvent
+        ChooseEvent,
+        BossDefeatEnding
     }
 
     public enum RunEndingGrade
@@ -22,6 +23,14 @@ namespace Game.Core
         S,
         A,
         B
+    }
+
+    public enum RunEndingOutcome
+    {
+        None,
+        BossDefeat,
+        Standard,
+        Perfect
     }
 
     public sealed class StarterSet
@@ -155,7 +164,9 @@ namespace Game.Core
             RunRouteDefinition route = null,
             bool manualPlans = false,
             long partialBenefitTarget = 0,
-            int battleRareCardChancePercent = 0)
+            int battleRareCardChancePercent = 0,
+            bool useUnifiedEndings = false,
+            int rewardRoomRecovery = 0)
         {
             Scenario = scenario ?? throw new ArgumentNullException(nameof(scenario));
             StarterSets = Copy(starterSets, nameof(starterSets));
@@ -195,6 +206,10 @@ namespace Game.Core
             {
                 throw new ArgumentOutOfRangeException(nameof(battleRareCardChancePercent));
             }
+            if (rewardRoomRecovery < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(rewardRoomRecovery));
+            }
 
             ContentRevision = contentRevision;
             TotalBenefitTarget = totalBenefitTarget;
@@ -210,6 +225,8 @@ namespace Game.Core
             UseRewardPackages = useRewardPackages;
             ManualPlans = manualPlans;
             BattleRareCardChancePercent = battleRareCardChancePercent;
+            UseUnifiedEndings = useUnifiedEndings;
+            RewardRoomRecovery = rewardRoomRecovery;
 
             if (StarterSets.Count == 0)
             {
@@ -276,6 +293,8 @@ namespace Game.Core
         internal bool UseRewardPackages { get; }
         internal bool ManualPlans { get; }
         internal int BattleRareCardChancePercent { get; }
+        internal bool UseUnifiedEndings { get; }
+        internal int RewardRoomRecovery { get; }
 
         public RunDefinition WithRevisedLevels(IEnumerable<RunLevelDefinition> levels) =>
             NextRevision(levels, UseRewardPackages);
@@ -288,7 +307,7 @@ namespace Game.Core
         public RunDefinition WithRevisedRouteContent(IEnumerable<(RunLevelDefinition Room, RouteStage Stages)> rooms,
             IEnumerable<StarterSet> starters)
         {
-            var route = new RunRouteDefinition(rooms, Route.OrdinaryTarget, Route.StageIntro);
+            var route = new RunRouteDefinition(rooms, Route.OrdinaryTarget, Route.StageIntro, Route.AvoidAdjacentRepeats);
             var stories = route.Rooms.Where(entry => entry.Room.Kind == MapRoomKind.Event).Select(entry => entry.Room.Story);
             return NextRevision(null, UseRewardPackages, route: route, starterSets: starters, stories: stories);
         }
@@ -303,14 +322,35 @@ namespace Game.Core
             Func<RunLevelDefinition, RunLevelDefinition> reviseRoom, ScenarioTerms scenario) =>
             WithRevisedContent(reviseCard, reviseRoom, scenario, battleRareCardChancePercent: 5);
 
+        public RunDefinition WithPlaytestBalance(IEnumerable<(RunLevelDefinition Room, RouteStage Stages)> rooms,
+            Func<int, int, long?> ordinaryTarget, long bossTarget, Func<FacilityDefinition, FacilityDefinition> reviseFacility,
+            int rewardRoomRecovery, Func<CardDefinition, CardDefinition> reviseCard = null)
+        {
+            StoryChoice ReviseChoice(StoryChoice choice) => ReviseStoryChoice(choice, reviseCard, reviseFacility);
+
+            var route = new RunRouteDefinition(rooms.Select(entry =>
+            {
+                var room = entry.Room.WithStory(ReviseStoryRewards(entry.Room.Story, reviseCard, reviseFacility));
+                if (room.Kind == MapRoomKind.Boss)
+                    room = room.WithBenefitTarget(bossTarget);
+                return (room, entry.Stages);
+            }), ordinaryTarget, Route.StageIntro, avoidAdjacentRepeats: true);
+            var starters = StarterSets.Select(set => new StarterSet(set.Name,
+                reviseCard == null ? set.Cards : set.Cards.Select(reviseCard), ReviseChoice(set.OpeningChoice)));
+            var stories = route.Rooms.Where(entry => entry.Room.Kind == MapRoomKind.Event).Select(entry => entry.Room.Story);
+            return NextRevision(null, UseRewardPackages, route: route, starterSets: starters, stories: stories,
+                commonCards: reviseCard == null ? null : CommonCards.Select(reviseCard),
+                rareCards: reviseCard == null ? null : RareCards.Select(reviseCard),
+                commonFacilities: CommonFacilities.Select(reviseFacility), rareFacilities: RareFacilities.Select(reviseFacility),
+                bossTarget: bossTarget, useUnifiedEndings: true, rewardRoomRecovery: rewardRoomRecovery);
+        }
+
         private RunDefinition WithRevisedContent(Func<CardDefinition, CardDefinition> reviseCard,
             Func<RunLevelDefinition, RunLevelDefinition> reviseRoom = null, ScenarioTerms scenario = null,
             int? battleRareCardChancePercent = null)
         {
-            StoryChoice ReviseChoice(StoryChoice choice) => choice?.Card == null ? choice : choice.WithCard(reviseCard(choice.Card));
-            StoryDefinition ReviseStory(StoryDefinition story) => story.FixedCard == null
-                ? new StoryDefinition(story.Name, story.Description, story.Choices.Select(ReviseChoice), story.RandomCardChoiceIndex)
-                : StoryDefinition.WithFixedCard(story.Name, story.Description, reviseCard(story.FixedCard), story.FixedOutcome);
+            StoryChoice ReviseChoice(StoryChoice choice) => ReviseStoryChoice(choice, reviseCard);
+            StoryDefinition ReviseStory(StoryDefinition story) => ReviseStoryRewards(story, reviseCard);
             RunLevelDefinition ReviseLevel(RunLevelDefinition room)
             {
                 var revised = reviseRoom == null ? room : reviseRoom(room);
@@ -319,23 +359,44 @@ namespace Game.Core
 
             var route = Route == null ? null
                 : new RunRouteDefinition(Route.Rooms.Select(entry => (ReviseLevel(entry.Room), entry.Stages)),
-                    Route.OrdinaryTarget, Route.StageIntro);
+                    Route.OrdinaryTarget, Route.StageIntro, Route.AvoidAdjacentRepeats);
             return NextRevision(Levels.Count == 0 ? null : Levels.Select(ReviseLevel), UseRewardPackages, route: route,
                 starterSets: StarterSets.Select(set => new StarterSet(set.Name, set.Cards.Select(reviseCard), ReviseChoice(set.OpeningChoice))),
                 commonCards: CommonCards.Select(reviseCard), rareCards: RareCards.Select(reviseCard), stories: Stories.Select(ReviseStory),
                 scenario: scenario, battleRareCardChancePercent: battleRareCardChancePercent);
         }
 
+        private static StoryChoice ReviseStoryChoice(StoryChoice choice, Func<CardDefinition, CardDefinition> reviseCard,
+            Func<FacilityDefinition, FacilityDefinition> reviseFacility = null)
+        {
+            if (reviseCard != null && choice?.Card != null)
+                choice = choice.WithCard(reviseCard(choice.Card));
+            if (reviseFacility != null && choice?.Facility != null)
+                choice = choice.WithFacility(reviseFacility(choice.Facility));
+            return choice;
+        }
+
+        private static StoryDefinition ReviseStoryRewards(StoryDefinition story, Func<CardDefinition, CardDefinition> reviseCard,
+            Func<FacilityDefinition, FacilityDefinition> reviseFacility = null)
+        {
+            if (story.FixedCard != null)
+                return reviseCard == null ? story
+                    : StoryDefinition.WithFixedCard(story.Name, story.Description, reviseCard(story.FixedCard), story.FixedOutcome);
+            return new StoryDefinition(story.Name, story.Description,
+                story.Choices.Select(choice => ReviseStoryChoice(choice, reviseCard, reviseFacility)), story.RandomCardChoiceIndex);
+        }
+
         private RunDefinition NextRevision(IEnumerable<RunLevelDefinition> levels, bool useRewardPackages,
             long? goal = null, RunRouteDefinition route = null, IEnumerable<FacilityDefinition> commonFacilities = null,
             IEnumerable<FacilityDefinition> rareFacilities = null, bool? manualPlans = null, IEnumerable<StarterSet> starterSets = null,
             IEnumerable<CardDefinition> commonCards = null, IEnumerable<CardDefinition> rareCards = null,
-            IEnumerable<StoryDefinition> stories = null, ScenarioTerms scenario = null, int? battleRareCardChancePercent = null) =>
+            IEnumerable<StoryDefinition> stories = null, ScenarioTerms scenario = null, int? battleRareCardChancePercent = null,
+            long? bossTarget = null, bool? useUnifiedEndings = null, int? rewardRoomRecovery = null) =>
             new RunDefinition(
             scenario ?? Scenario, starterSets ?? StarterSets, commonCards ?? CommonCards, rareCards ?? RareCards,
             commonFacilities ?? CommonFacilities, rareFacilities ?? RareFacilities,
             battleTurnLimit: BattleTurnLimit, battleBenefitTarget: BattleBenefitTarget,
-            bossTurnLimit: BossTurnLimit, bossBenefitTarget: BossBenefitTarget, cardsPerTurn: CardsPerTurn,
+            bossTurnLimit: BossTurnLimit, bossBenefitTarget: bossTarget ?? BossBenefitTarget, cardsPerTurn: CardsPerTurn,
             initialFunds: InitialFunds, battleFailureCost: BattleFailureCost, initialInsight: InitialInsight,
             stories: stories ?? Stories, levels: levels, contentRevision: ContentRevision + 1,
             totalBenefitTarget: goal ?? TotalBenefitTarget, scaleChallengeTargets: ScaleChallengeTargets,
@@ -343,7 +404,9 @@ namespace Game.Core
             upgradeRepeatedBonuses: UpgradeRepeatedBonuses, chargeHealthEachTurn: ChargeHealthEachTurn,
             openingTargetReduction: OpeningTargetReduction, rareCardRemoval: RareCardRemoval,
             useRewardPackages: useRewardPackages, route: route ?? Route, manualPlans: manualPlans ?? ManualPlans,
-            partialBenefitTarget: PartialBenefitTarget, battleRareCardChancePercent: battleRareCardChancePercent ?? BattleRareCardChancePercent);
+            partialBenefitTarget: PartialBenefitTarget, battleRareCardChancePercent: battleRareCardChancePercent ?? BattleRareCardChancePercent,
+            useUnifiedEndings: useUnifiedEndings ?? UseUnifiedEndings,
+            rewardRoomRecovery: rewardRoomRecovery ?? RewardRoomRecovery);
 
         internal ChallengeDefinition CreateEncounter(StarterSet starter, MapRoom room, long seed)
         {
@@ -470,15 +533,27 @@ namespace Game.Core
             ? CurrentLevel?.EncounterDecision : null;
         public StoryChoice EncounterDecision { get; private set; }
         public bool EncounterLossEndsRun => Phase == RunPhase.Encounter && Battle?.Snapshot.Phase == BattlePhase.Lost
-            && State.Funds <= (IsGradedFinalEncounter ? 0 : EncounterFailureCost);
+            && State.Funds <= (IsGradedFinalEncounter || IsUnifiedFinalEncounter ? 0 : EncounterFailureCost);
         public ScenarioTerms Scenario => _definition.Scenario;
         public int ContentRevision => _definition.ContentRevision;
         public long TotalBenefitTarget => _definition.TotalBenefitTarget;
         public bool ReachedTotalBenefitTarget => State.TotalBenefit >= TotalBenefitTarget;
         public bool HasGradedEnding => _definition.PartialBenefitTarget > 0;
-        public bool IsGradedFinalEncounter => HasGradedEnding && Phase == RunPhase.Encounter
-            && CurrentRoom.Kind == MapRoomKind.Boss;
-        public RunEndingGrade EndingGrade => Phase != RunPhase.Won || !HasGradedEnding ? RunEndingGrade.None
+        public bool UsesUnifiedEndings => _definition.UseUnifiedEndings;
+        private bool IsFinalEncounter => Phase == RunPhase.Encounter && CurrentRoom.Kind == MapRoomKind.Boss;
+        public bool IsGradedFinalEncounter => !UsesUnifiedEndings && HasGradedEnding && IsFinalEncounter;
+        public bool IsUnifiedFinalEncounter => UsesUnifiedEndings && IsFinalEncounter;
+        public (long Benefit, long Target)? FinalEncounterScore { get; private set; }
+        public RunEndingOutcome EndingOutcome => !UsesUnifiedEndings ? RunEndingOutcome.None : Phase switch
+        {
+            RunPhase.BossDefeatEnding => RunEndingOutcome.BossDefeat,
+            RunPhase.Won => ReachedTotalBenefitTarget ? RunEndingOutcome.Perfect : RunEndingOutcome.Standard,
+            _ => RunEndingOutcome.None
+        };
+        public int AvailableRewardRoomRecovery => Math.Min(_definition.RewardRoomRecovery,
+            Math.Max(0, _definition.InitialFunds - State.Funds));
+        public int RewardRoomRecovery => _definition.RewardRoomRecovery;
+        public RunEndingGrade EndingGrade => UsesUnifiedEndings || Phase != RunPhase.Won || !HasGradedEnding ? RunEndingGrade.None
             : ReachedTotalBenefitTarget ? RunEndingGrade.S
             : State.TotalBenefit >= _definition.PartialBenefitTarget ? RunEndingGrade.A : RunEndingGrade.B;
         public RunLevelDefinition CurrentLevel => GetLevel(CurrentRoom);
@@ -582,7 +657,7 @@ namespace Game.Core
             State.Visit(room);
             if (UsesRewardPackages && Phase != RunPhase.Encounter)
             {
-                PrepareRewardPackages();
+                PrepareRewardPackages(room.Kind == MapRoomKind.Reward ? AvailableRewardRoomRecovery : 0);
             }
             int roomRule = Phase == RunPhase.Encounter && useHandLimit ? HandLimitRoomRule : 0;
             if (room.Kind == MapRoomKind.Start && _compactRoutes)
@@ -653,7 +728,13 @@ namespace Game.Core
             bool finishedEarly = _rawBattle.FinishedEarly;
             _rawBattle = null;
             bool isBoss = CurrentRoom.Kind == MapRoomKind.Boss;
-            if (IsGradedFinalEncounter)
+            if (IsUnifiedFinalEncounter)
+            {
+                FinalEncounterScore = (snapshot.Benefit, snapshot.BenefitTarget);
+                CloseRoom(RunActionKind.CompleteEncounter, 0,
+                    result == BattlePhase.Won ? RunPhase.Won : RunPhase.BossDefeatEnding);
+            }
+            else if (IsGradedFinalEncounter)
             {
                 CloseRoom(RunActionKind.CompleteEncounter, 0, RunPhase.Won);
             }

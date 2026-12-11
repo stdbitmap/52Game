@@ -183,6 +183,10 @@ namespace Game.Core
 
         internal RunLevelDefinition WithStory(StoryDefinition story) => WithNarrative(story, Aftermath);
 
+        internal RunLevelDefinition WithBenefitTarget(long benefitTarget) =>
+            new RunLevelDefinition(Kind, Topic, Period, Story, Aftermath, RewardActionNames, PreferredRewardCards,
+                benefitTarget, RewardActionDetails, Setback, RewardCardGroups, EncounterDecision, ConditionalBriefing);
+
         private RunLevelDefinition Copy(StoryDefinition story, string aftermath, IEnumerable<string> rewardActionNames,
             IEnumerable<(string Description, string Outcome)> rewardActionDetails,
             (string RequiredFlag, string Text)? conditionalBriefing) =>
@@ -267,6 +271,10 @@ namespace Game.Core
                 StoryFlag, RemovedStoryFlag, ConditionalOutcome);
 
         internal StoryChoice WithCard(CardDefinition card) => Copy(card, ConditionalOutcome);
+
+        internal StoryChoice WithFacility(FacilityDefinition facility) =>
+            new StoryChoice(Name, Description, FundsDelta, Card, InsightGain, facility, Outcome, CommitmentHint,
+                StoryFlag, RemovedStoryFlag, ConditionalOutcome);
 
         private StoryChoice Copy(CardDefinition card, (string RequiredFlag, string Text)? conditionalOutcome) =>
             new StoryChoice(Name, Description, FundsDelta, card, InsightGain, Facility, Outcome, CommitmentHint,

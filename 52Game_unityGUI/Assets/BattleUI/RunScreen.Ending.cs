@@ -1,4 +1,5 @@
 using System;
+using Game.Content;
 using Game.Core;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -10,23 +11,42 @@ namespace Game.UnityUI
         private const long EndingExitDuration = 240;
         private const long EndingFocusDelay = 525;
 
-        private Image CreateGradedEndingArt(bool lost)
+        private void RenderUnifiedEnding()
         {
-            var grade = _run.EndingGrade;
+            var outcome = _run.EndingOutcome;
+            if (outcome == RunEndingOutcome.None)
+            {
+                RenderTextEnding("失败", null, lost: true);
+                return;
+            }
+
+            var ending = GradedScenarioEnding.ForRun(_run);
+            RenderTextEnding(ending.Title, ending.Narrative, lost: false,
+                CreateEndingArt(outcome == RunEndingOutcome.BossDefeat));
+        }
+
+        private Image CreateEndingArt(bool defeat)
+        {
+            var grade = GradedScenarioEnding.PresentationGrade(_run);
             var image = new Image
             {
                 name = "run-ending-art",
                 scaleMode = ScaleMode.ScaleAndCrop,
                 pickingMode = PickingMode.Ignore
             };
-            if (_run.Scenario.Id == "technology")
+            if (_run.Scenario.Id == "ecology")
             {
-                string filename = lost ? "defeat" : grade.ToString().ToLowerInvariant();
+                string filename = defeat ? "defeat" : _run.EndingOutcome == RunEndingOutcome.Perfect ? "victory" : "partial";
+                image.image = Resources.Load<Texture2D>($"EndingArt/Ecology/{filename}");
+            }
+            else if (_run.Scenario.Id == "technology")
+            {
+                string filename = defeat ? "defeat" : grade.ToString().ToLowerInvariant();
                 image.image = Resources.Load<Texture2D>($"EndingArt/Technology/{filename}");
             }
             else
             {
-                image.sprite = ChapterIllustration.LoadEnding(_run.Scenario.Id, grade, lost);
+                image.sprite = ChapterIllustration.LoadEnding(_run.Scenario.Id, grade, defeat);
             }
             return image.image || image.sprite ? image : null;
         }

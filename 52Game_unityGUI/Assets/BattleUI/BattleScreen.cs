@@ -79,6 +79,9 @@ namespace Game.UnityUI
         private int _dragRevision;
         private int _dragSourceSlot;
         private Vector2 _dragStart;
+        private Vector2 _dragGrabOffset;
+        private Vector2 _dragCardSize;
+        private Vector2 _dragCardScale;
         private CardInstance _dragCard;
         private VisualElement _dragSource;
         private VisualElement _dragGhost;
@@ -214,7 +217,6 @@ namespace Game.UnityUI
         private void BindElements()
         {
             _battleShell = _screen.Q<VisualElement>("battle-shell");
-            _screen.Q<VisualElement>("arena-grid").generateVisualContent += DrawArena;
             _queue = _screen.Q<VisualElement>("queue");
             UiArt.AddFrame(_queue.parent, 4f, bright: true);
             _hand = _screen.Q<VisualElement>("hand");
@@ -268,53 +270,6 @@ namespace Game.UnityUI
             _screen.RegisterCallback<PointerCaptureOutEvent>(LosePointer);
         }
 
-        private static void DrawArena(MeshGenerationContext context)
-        {
-            // 用一块透视网格承载五个操作位，格线根据当前面板大小计算，所以不会挡住拖拽。
-            Rect bounds = context.visualElement.contentRect;
-            float width = bounds.width;
-            float height = bounds.height;
-            if (width <= 0f || height <= 0f)
-            {
-                return;
-            }
-
-            var painter = context.painter2D;
-            Vector2 topLeft = new Vector2(width * 0.22f, height * 0.09f);
-            Vector2 topRight = new Vector2(width * 0.78f, height * 0.09f);
-            Vector2 bottomLeft = new Vector2(width * -0.15f, height);
-            Vector2 bottomRight = new Vector2(width * 1.15f, height);
-
-            painter.fillColor = new Color(0.11f, 0.20f, 0.22f, 0.56f);
-            painter.BeginPath();
-            painter.MoveTo(topLeft);
-            painter.LineTo(topRight);
-            painter.LineTo(bottomRight);
-            painter.LineTo(bottomLeft);
-            painter.ClosePath();
-            painter.Fill();
-
-            painter.strokeColor = new Color(0.66f, 0.70f, 0.57f, 0.19f);
-            painter.lineWidth = 1f;
-            painter.BeginPath();
-            for (int column = 0; column <= 12; column++)
-            {
-                float position = column / 12f;
-                painter.MoveTo(Vector2.Lerp(topLeft, topRight, position));
-                painter.LineTo(Vector2.Lerp(bottomLeft, bottomRight, position));
-            }
-
-            for (int row = 0; row <= 8; row++)
-            {
-                // 远处横线更密，近处间距扩大。
-                float position = row / 8f;
-                position *= position;
-                painter.MoveTo(Vector2.Lerp(topLeft, bottomLeft, position));
-                painter.LineTo(Vector2.Lerp(topRight, bottomRight, position));
-            }
-            painter.Stroke();
-        }
-
         private void UpdateLayout(GeometryChangedEvent evt)
         {
             // UI Toolkit 没有媒体查询。用实际面板尺寸保留牌坞和卡槽的操作空间。
@@ -344,7 +299,6 @@ namespace Game.UnityUI
             _discardPileButton.clicked -= OpenDiscardPile;
             _closePileButton.clicked -= DismissPile;
             _inspectDrawButton.clicked -= InspectDrawOrder;
-            _screen.Q<VisualElement>("arena-grid").generateVisualContent -= DrawArena;
             _screen.UnregisterCallback<GeometryChangedEvent>(UpdateLayout);
             _queue.UnregisterCallback<GeometryChangedEvent>(ResizeQueue);
             _screen.UnregisterCallback<PointerMoveEvent>(MoveDrag);
@@ -484,15 +438,15 @@ namespace Game.UnityUI
             RenderHud(snapshot);
             _drawPileButton.text = $"抽牌堆 {snapshot.DrawCount}";
             _discardPileButton.text = $"弃牌堆 {snapshot.DiscardCount}";
-            bool gradedFinal = _encounterRun?.IsGradedFinalEncounter == true;
+            bool final = _encounterRun?.IsGradedFinalEncounter == true || _encounterRun?.IsUnifiedFinalEncounter == true;
+            bool survivedFinal = final && _encounterRun.State.Funds > 0;
             bool guidedPractice = _encounterRun?.IsPractice == true
                 && (_encounterRun.State.Floor == BattleTutorial.FirstBattleFloor || !planning || snapshot.CanFinishEarly);
-            SetFeedback(guidedPractice ? BattleTutorial.Hint(snapshot) : snapshot.Phase switch
+            string feedback = guidedPractice ? BattleTutorial.Hint(snapshot) : snapshot.Phase switch
             {
-                BattlePhase.Won when gradedFinal => _encounterRun.CurrentLevel?.Aftermath ?? "最终挑战已结算。",
-                BattlePhase.Lost when gradedFinal && _encounterRun.State.Funds > 0 =>
-                    _encounterRun.CurrentLevel?.Setback ?? "最终挑战已结算。",
-                BattlePhase.Lost when gradedFinal => $"{snapshot.Scenario.HealthName}已归零。",
+                BattlePhase.Won when final => _encounterRun.CurrentLevel?.Aftermath ?? "最终挑战已结算。",
+                BattlePhase.Lost when survivedFinal => _encounterRun.CurrentLevel?.Setback ?? "最终挑战已结算。",
+                BattlePhase.Lost when final => $"{snapshot.Scenario.HealthName}已归零。",
                 BattlePhase.Won => "挑战成功",
                 BattlePhase.Lost => _encounterRun?.CurrentLevel?.Setback ?? "挑战失败，回合已用完。",
                 _ when snapshot.CanFinishEarly && snapshot.Queue.Any(card => card != null) =>
@@ -502,11 +456,12 @@ namespace Game.UnityUI
                 _ when snapshot.CanFinishEarly => "收益已达标，可提前完成挑战。",
                 _ when snapshot.ImmediateResolutions.Count > 0 => "馈赠已即时结算，这张牌已移出局内和局外牌组。",
                 _ => DragHint
-            });
+            };
+            SetFeedback(feedback);
 
             _endTurn.SetEnabled(planning);
             bool canContinue = !planning && _onEncounterFinished != null;
-            _continue.text = gradedFinal ? "查看结局" : "继续";
+            _continue.text = final && survivedFinal ? "查看结局" : "继续";
             _continue.style.display = canContinue ? DisplayStyle.Flex : DisplayStyle.None;
             _endTurn.style.display = canContinue ? DisplayStyle.None : DisplayStyle.Flex;
             _finishChallenge.style.display = snapshot.CanFinishEarly ? DisplayStyle.Flex : DisplayStyle.None;
@@ -976,9 +931,14 @@ namespace Game.UnityUI
             _dragPointer = evt.pointerId;
             _dragStart = evt.position;
             _dragCard = card;
-            _dragSource = evt.currentTarget as VisualElement;
+            _dragSource = (VisualElement)evt.currentTarget;
             _dragSourceSlot = sourceSlot;
             _dragRevision = _session.Snapshot.Revision;
+            // 拿起时保留牌面的排版尺寸，并记录拖影层中的可见缩放和按住位置。
+            Rect sourceBounds = _dragLayer.WorldToLocal(_dragSource.worldBound);
+            _dragCardSize = _dragSource.layout.size;
+            _dragCardScale = new Vector2(sourceBounds.width / _dragCardSize.x, sourceBounds.height / _dragCardSize.y);
+            _dragGrabOffset = _dragLayer.WorldToLocal(_dragStart) - sourceBounds.position;
             _screen.CapturePointer(evt.pointerId);
             evt.StopPropagation();
         }
@@ -998,15 +958,17 @@ namespace Game.UnityUI
                 _screen.AddToClassList("is-dragging");
                 _dragGhost.name = "drag-ghost";
                 _dragGhost.pickingMode = PickingMode.Ignore;
+                _dragGhost.style.width = _dragCardSize.x;
+                _dragGhost.style.height = _dragCardSize.y;
+                _dragGhost.style.scale = new Scale(_dragCardScale);
                 _dragLayer.Add(_dragGhost);
                 _audio?.PlaySound(GameSoundCue.PickUpCard);
             }
 
             if (_dragGhost != null)
             {
-                var local = _dragLayer.WorldToLocal(position);
-                _dragGhost.style.left = local.x + 12;
-                _dragGhost.style.top = local.y + 12;
+                Vector2 origin = _dragLayer.WorldToLocal(position) - _dragGrabOffset;
+                _dragGhost.style.translate = new Translate(origin.x, origin.y);
 
                 int slotIndex = SlotUnder(position);
                 VisualElement target = slotIndex != NoSlot && _session.Snapshot.Queue[slotIndex] == null

@@ -41,7 +41,6 @@
             </ui:VisualElement>
 
             <ui:VisualElement class="battle-stage">
-                <ui:VisualElement name="arena-grid" class="arena-grid" picking-mode="Ignore" />
                 <ui:VisualElement class="queue-panel">
                     <ui:VisualElement class="zone-heading">
                         <ui:VisualElement class="zone-title">

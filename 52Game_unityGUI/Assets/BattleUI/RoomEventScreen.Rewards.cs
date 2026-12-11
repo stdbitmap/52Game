@@ -11,6 +11,9 @@ namespace Game.UnityUI
         {
             AddContext(context, "奖励包", _chapter.Title, _chapter.Text);
             AddStoryHints(context);
+            if (_run.CurrentRoom.Kind == MapRoomKind.Reward && _run.AvailableRewardRoomRecovery > 0)
+                context.Add(Label($"选择任意奖励包可恢复 {_run.AvailableRewardRoomRecovery} 点{_run.Scenario.HealthName}。",
+                    "room-event-option-description", "run-reward-room-recovery"));
 
             var indices = Enumerable.Range(0, _run.RewardPackages.Count);
             if (_run.ActiveEvent is RewardRoomEvent)

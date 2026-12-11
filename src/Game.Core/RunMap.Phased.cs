@@ -20,11 +20,13 @@ namespace Game.Core
             new Dictionary<(RouteStage, MapRoomKind), RunLevelDefinition[]>();
 
         public RunRouteDefinition(IEnumerable<(RunLevelDefinition Room, RouteStage Stages)> rooms,
-            Func<int, int, long?> ordinaryTarget = null, Func<RouteStage, string> stageIntro = null)
+            Func<int, int, long?> ordinaryTarget = null, Func<RouteStage, string> stageIntro = null,
+            bool avoidAdjacentRepeats = false)
         {
             Rooms = Array.AsReadOnly((rooms ?? throw new ArgumentNullException(nameof(rooms))).ToArray());
             OrdinaryTarget = ordinaryTarget;
             StageIntro = stageIntro;
+            AvoidAdjacentRepeats = avoidAdjacentRepeats;
             foreach (var kind in new[] { MapRoomKind.Start, MapRoomKind.RareReward, MapRoomKind.Boss })
             {
                 var anchors = Rooms.Where(item => item.Room.Kind == kind).Select(item => item.Room).ToArray();
@@ -48,6 +50,7 @@ namespace Game.Core
         public IReadOnlyList<(RunLevelDefinition Room, RouteStage Stages)> Rooms { get; }
         internal Func<int, int, long?> OrdinaryTarget { get; }
         internal Func<RouteStage, string> StageIntro { get; }
+        internal bool AvoidAdjacentRepeats { get; }
 
         internal IReadOnlyList<RunLevelDefinition> Candidates(int floor, MapRoomKind kind) =>
             _pools[(kind is MapRoomKind.Start or MapRoomKind.RareReward or MapRoomKind.Boss
@@ -97,22 +100,89 @@ namespace Game.Core
                 var exits = rooms.Select(_ => new List<int>()).ToArray();
                 if (floor < layers.Length)
                     ConnectPhasedLayers(exits, kinds[index + 1].Length, firstIds[index + 1], random);
+                var candidatesByColumn = route.AvoidAdjacentRepeats
+                    ? CandidatesForFloor(route, floor, kinds[index], firstIds[index],
+                        index == 0 ? Array.Empty<MapRoom>() : layers[index - 1])
+                    : null;
+                var floorTitles = route.AvoidAdjacentRepeats ? new HashSet<string>(StringComparer.Ordinal) : null;
 
                 for (int column = 0; column < rooms.Length; column++)
                 {
                     var kind = kinds[index][column];
-                    var candidates = route.Candidates(floor, kind);
+                    var candidates = candidatesByColumn == null ? route.Candidates(floor, kind)
+                        : PreferDistinctFloorTitles(candidatesByColumn, column, floorTitles);
                     int LastUse(RunLevelDefinition item) => lastUsedFloor.TryGetValue(item, out int value) ? value : 0;
                     int oldest = candidates.Min(LastUse);
                     var choices = candidates.Where(item => LastUse(item) == oldest).ToArray();
                     var content = choices[random.Next(choices.Length)];
                     lastUsedFloor[content] = floor;
+                    floorTitles?.Add(content.Name);
                     rooms[column] = new MapRoom(firstIds[index] + column, floor, column, kind, exits[column],
                         (column + 1f) / (rooms.Length + 1), content);
                 }
                 layers[index] = Array.AsReadOnly(rooms);
             }
             return new RunMap(layers);
+        }
+
+        private static IReadOnlyList<RunLevelDefinition>[] CandidatesForFloor(RunRouteDefinition route,
+            int floor, MapRoomKind[] kinds, int firstId, IReadOnlyList<MapRoom> previous)
+        {
+            var candidatesByColumn = new IReadOnlyList<RunLevelDefinition>[kinds.Length];
+            for (int column = 0; column < kinds.Length; column++)
+            {
+                int roomId = firstId + column;
+                var candidates = route.Candidates(floor, kinds[column]);
+                var precedingTitles = previous.Where(room => room.NextRoomIds.Contains(roomId))
+                    .Select(room => room.Content.Name).ToArray();
+                var differentTitles = candidates.Where(room => !precedingTitles.Contains(room.Name)).ToArray();
+                candidatesByColumn[column] = differentTitles.Length == 0 ? candidates : differentTitles;
+            }
+            return candidatesByColumn;
+        }
+
+        private static IReadOnlyList<RunLevelDefinition> PreferDistinctFloorTitles(
+            IReadOnlyList<RunLevelDefinition>[] candidatesByColumn, int column, HashSet<string> floorTitles)
+        {
+            var preferred = new List<RunLevelDefinition>();
+            int best = -1;
+            foreach (var candidate in candidatesByColumn[column])
+            {
+                bool addsTitle = floorTitles.Add(candidate.Name);
+                int distinct = CountNewTitles(column + 1);
+                if (addsTitle)
+                {
+                    floorTitles.Remove(candidate.Name);
+                    distinct++;
+                }
+                if (distinct < best)
+                    continue;
+                if (distinct > best)
+                {
+                    preferred.Clear();
+                    best = distinct;
+                }
+                preferred.Add(candidate);
+            }
+            return preferred;
+
+            // 一层最多四个房间。选择前先检查这一列会给剩余列留下多少不同标题。
+            int CountNewTitles(int nextColumn)
+            {
+                if (nextColumn == candidatesByColumn.Length)
+                    return 0;
+                int most = 0;
+                foreach (var candidate in candidatesByColumn[nextColumn])
+                {
+                    if (!floorTitles.Add(candidate.Name))
+                        continue;
+                    most = Math.Max(most, 1 + CountNewTitles(nextColumn + 1));
+                    floorTitles.Remove(candidate.Name);
+                    if (most == candidatesByColumn.Length - nextColumn)
+                        return most;
+                }
+                return Math.Max(most, CountNewTitles(nextColumn + 1));
+            }
         }
 
         private static void AssignStageKinds(MapRoomKind[][] kinds, int first, RunRandom random)

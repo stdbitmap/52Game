@@ -368,7 +368,12 @@ namespace Game.Content
 
         internal static (string Title, string Narrative) Ending(RunSession run)
         {
-            var ending = run.EndingGrade switch
+            if (run.EndingOutcome == RunEndingOutcome.BossDefeat)
+                return ("交割暂缓",
+                    "评审员把两张还差签字的回款单推回陈启面前。用来撑新产线的那笔钱今天拨不下来，交割也暂停。阿珍拆掉白板上刚排的扩产班，先问清手里哪两批货还能准时发走。\n\n" +
+                    "散会后，小雨给晚到的供应商逐家打电话。陈启搬了把凳子到值班室，等夜班来对工资和检具。他把结算单放在钥匙旁边，下一回见面要核哪几笔，谁来了都能翻出来。");
+            var grade = GradedScenarioEnding.PresentationGrade(run);
+            var ending = grade switch
             {
                 RunEndingGrade.S => ("下一班",
                     "第一笔回款按表进账，几项欠款也逐笔结清。阿珍的接班人站在门口等夜班，手里夹着一张已经签完名的首件检验单。陈启向他借了钥匙，开门进车间拿出二十年前留下的一叠工资欠条。名字还认得出来，最上面一张边角已经磨白。他把欠条送回档案柜，出来时把钥匙放回交班板。"),
@@ -383,7 +388,7 @@ namespace Game.Content
                 return ending;
 
             var intent = run.EncounterDecision?.StoryFlag;
-            string plan = (intent, run.EndingGrade) switch
+            string plan = (intent, grade) switch
             {
                 ("hardware-keep", RunEndingGrade.S) => "首批货稳定交付以后，股权仍留在原经营方，陈启把日常排班和验货签字正式交给阿珍。",
                 ("hardware-keep", _) => "厂里暂不出让股权。原班组先把现有订单做完，扩产等到实际回款后再议。",

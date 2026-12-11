@@ -6,6 +6,10 @@ namespace Game.Content
     {
         public static (string Title, string Narrative) ForRun(RunSession run)
         {
+            if (run.EndingOutcome == RunEndingOutcome.BossDefeat)
+                return ("验收单退回",
+                    "验收员把报告退回桌上。第二家车间交来的部件没有撑完整轮测试，发射计划只得往后排。周岚在缺项旁写上送检批次，让各组把故障发生时的读数留下来。\n\n" +
+                    "韩师傅回厂时，夜班正要开机。他把失效的部件放到当班检验员手边，跟对方约好先复测这一件。方会计重新排了回款表，把接下来一个月还能用来试制的预算写给实验室。");
             return run.ContentRevision >= TechnologyNarrative.Revision ? Current(run) : Previous(run);
         }
 
@@ -15,7 +19,7 @@ namespace Game.Content
             string CombinedDetail(string first, string second, string line) => run.HasStoryFlag(first)
                 ? Detail(second, line) : string.Empty;
 
-            return run.EndingGrade switch
+            return GradedScenarioEnding.PresentationGrade(run) switch
             {
                 RunEndingGrade.S => ("星辰之约",
                     "后来，火箭发射前的最后一次联检，控制室把读数报给了港口试制厂。周岚守在验收桌边，听见对面照着交接单念出相同的一串数，才在自己的副本上签字。船坞那边已经换了夜班。韩师傅的徒弟还没交表，等着补记这一笔。\n\n" +

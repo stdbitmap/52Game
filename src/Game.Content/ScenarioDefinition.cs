@@ -58,7 +58,7 @@ namespace Game.Content
                     routeTitle: "经营路线", battleTitle: "经营项目", bossTitle: "经营评审", victoryTitle: "经营评审通过")),
                 "调拨物资", "业务站收到了可供项目使用的一批备用物资。",
                 "商业合作", "附近的合作方有一份短期订单，并出售一份市场调查资料。"))
-        }.Select(PlaytestFeedback.Apply).ToArray());
+        }.Select(PlaytestFeedback.Apply).Select(FollowupPlaytestFeedback.Apply).ToArray());
 
         internal static IReadOnlyList<ScenarioTerms> Terms { get; } = Array.AsReadOnly(All.Select(item => item.Terms).ToArray());
 

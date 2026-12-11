@@ -217,6 +217,61 @@ namespace Game.Content
             }
         }
 
+        internal static Func<CardDefinition, CardDefinition> FollowupBalance()
+        {
+            var revised = new Dictionary<CardDefinition, CardDefinition>();
+            return ReviseCard;
+
+            CardDefinition ReviseCard(CardDefinition card)
+            {
+                if (revised.TryGetValue(card, out var current))
+                    return current;
+
+                // Raise the direct payout of developed cards while keeping the basic opening card
+                // and the bonus for completing a combination at their original values.
+                var effects = card.Effects.ToArray();
+                int gainIndex = card.Id == "ecology_starter_notes" ? -1 : Array.FindIndex(effects,
+                    effect => effect.Kind == CardEffectKind.GainBenefit && effect.Condition == Always);
+                if (gainIndex >= 0)
+                {
+                    var gain = effects[gainIndex];
+                    int bonus = card.HasKeyword(CardKeyword.Gift) ? 3
+                        : card.HasKeyword(CardKeyword.Exhaust) || card.HasKeyword(CardKeyword.Emergency) ? 4 : 7;
+                    if (card.Rarity == CardRarity.Common)
+                        bonus = Math.Min(bonus, Math.Max(0, 15 - effects.Sum(UnconditionalBenefit)));
+                    if (bonus >= gain.RepeatCount)
+                        effects[gainIndex] = new CardEffect(gain.Kind, gain.Amount + bonus / gain.RepeatCount, gain.RepeatCount);
+                }
+                for (int index = 0; index < effects.Length; index++)
+                    effects[index] = ReviseGeneratedCard(effects[index]);
+
+                current = effects.SequenceEqual(card.Effects) ? card : new CardDefinition(card.Id,
+                    card.Name, effects, card.Keywords, card.ArtworkAddress, card.DescriptionAddress, card.Rarity);
+                revised.Add(card, current);
+                return current;
+            }
+
+            CardEffect ReviseGeneratedCard(CardEffect effect)
+            {
+                if (effect.Kind == CardEffectKind.CreateCards)
+                {
+                    var card = ReviseCard(effect.Card);
+                    return card == effect.Card ? effect
+                        : CardEffect.CreateCards(card, effect.Destination, effect.Amount, effect.Condition);
+                }
+                if (effect.Kind == CardEffectKind.NextTurn && effect.Operation.Kind == CardEffectKind.CreateCards)
+                {
+                    var operation = ReviseGeneratedCard(effect.Operation);
+                    return operation == effect.Operation ? effect : CardEffect.NextTurn(operation, effect.Condition);
+                }
+                return effect;
+            }
+        }
+
+        private static int UnconditionalBenefit(CardEffect effect) => effect.Condition != Always ? 0
+            : effect.Kind == CardEffectKind.GainBenefit ? effect.Amount * effect.RepeatCount
+            : effect.Kind == CardEffectKind.NextTurn ? UnconditionalBenefit(effect.Operation) : 0;
+
         private static CardDefinition Common(string id, string name, params CardEffect[] effects) =>
             Common(id, name, CardKeyword.None, effects);
 
