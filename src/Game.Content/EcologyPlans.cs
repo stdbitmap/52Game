@@ -45,16 +45,16 @@ namespace Game.Content
                 case 2: // 山脚下的新矿场
                     choices[0] = Attach(first, Plan("mine_permit", "矿区巡检许可", QueueCapacity, 1, OpeningDraw, 1),
                         "招工名单贴上了，有人托周师傅替他找名字。厂里交来「工厂巡检」簿，「矿区巡检许可」也签了字。陈老板答应每一季开工前先查一次，周师傅问他这次派谁去。头一班挑来两个人，其中一个也是刚招的，他请跟熟手先走一回，回来才好替下一季的人带路。",
-                        "批文签下去，每季开工前都要抽人巡检。周师傅先问，去巡检的人原来的班谁来替？");
+                        "周师傅指着班表问：「每季开工前都要去巡一趟，那天谁替他们上班？」");
                     choices[1] = Attach(second, second.Facility, second.Outcome,
-                        "许婶问，来年矿上要再开一块，是不是还能拿这张图到取水口比着看？她想让厂里也存一份。");
+                        "许婶要在取水口留个记号。往后矿场再往外扩，得照着今天划的界线量。");
                     break;
                 case 12: // 矿山到底要不要关？
                     choices[0] = Attach(first, Plan("quarry_shifts", "矿区班次保障书", LossProtection, 5, FirstTurnHealthCost, 1),
                         "工友下个月照上班。按签下的「矿区班次保障书」，以后临时停工，也得先跟当班的人把工钱算清。出门时下雨，周师傅想起来包里还有份「旧矿道排水记录」，说得留给镇里的人看一看。回矿上时他把消息也讲给没来开会的人。有人问班保到什么时候，他只能照纸上写的，说先到下个月。",
-                        "周师傅想要个准话。今天把班留下，以后哪天不得不停了，得先和工友把这几天的工钱算明白。");
+                        "「下个月的班算定了。往后临时停工，那几天的工钱可得先算清。」周师傅等你点头。");
                     choices[1] = Attach(second, second.Facility, second.Outcome,
-                        "周师傅问修复队，学完能不能直接去试岗？他回家得说清这中间有几天没工钱。");
+                        "周师傅掏出工资单。「停班到试岗，中间有几天没工钱？我得回去跟家里说。」");
                     break;
                 case 13: // 矿山之外，还能靠什么生活？
                     choices[1] = Attach(second, second.Facility,
@@ -63,9 +63,9 @@ namespace Game.Content
                 case 16: // 河边的酒店项目
                     choices[0] = Attach(first, Plan("hotel_permit", "酒店用地协调书", OpeningBenefit, 9, LaterTurnDraw, 1),
                         "「酒店用地协调书」上签了字，酒店可以先招人。低处两家等到最后，还是没听到排水要走哪条沟。「酒店排水争议」写进建设档案，等再谈图纸，他们还要来问。走前有个人说，他家女儿也来填了报名表，想来酒店做工是真的，怕水进院也是真的。他请下回看图时把两边都叫上。",
-                        "酒店一开筹备，低处几家的排水往哪儿走，就得跟着项目一趟趟谈。今天来的两家还在等准话。");
+                        "低处那两户还在门口等。今天就算贴了招工启事，下场雨前也得给他们个说法。");
                     choices[1] = Attach(second, second.Facility, second.Outcome,
-                        "许婶问，下回换一家来盖，也得从这条线往里退吧？规划员说，这张图会跟约定放在一处。");
+                        "许婶请规划员把线也标到岸上。「往后换谁来盖，都得退到这儿吧？」");
                     break;
                 case 18: // 茶园水源议事会
                     choices[1] = Attach(second, Plan("irrigation_rota", "灌渠公示轮值", LaterTurnDraw, 1, QueueCapacity, 1),

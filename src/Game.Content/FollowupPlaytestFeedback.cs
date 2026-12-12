@@ -36,6 +36,18 @@ namespace Game.Content
             Func<CardDefinition, CardDefinition> reviseCard = previous.Id == "ecology" ? EcologyCards.FollowupBalance() : null;
             var run = previous.Run.WithPlaytestBalance(rooms, OrdinaryTarget, boss, ReviseFacility,
                 rewardRoomRecovery: 3, reviseCard: reviseCard);
+            return WithHistory(previous, run);
+        }
+
+        internal static ScenarioDefinition ApplyHealthTuning(ScenarioDefinition previous)
+        {
+            var run = previous.Run.WithHealthAndRewardTuning(amount => Math.Clamp(amount + 3, 5, 15),
+                rewardRoomRecovery: 8, battleRareCardChancePercent: 8);
+            return WithHistory(previous, run);
+        }
+
+        internal static ScenarioDefinition WithHistory(ScenarioDefinition previous, RunDefinition run)
+        {
             var history = Enumerable.Range(0, previous.Run.ContentRevision + 1).Select(previous.FindRun)
                 .Where(version => version != null).ToArray();
             return new ScenarioDefinition(run, previous.StandaloneBattle, history);

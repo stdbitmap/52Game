@@ -116,7 +116,7 @@ namespace Game.Content
                     "请测试人员带上原始记录，让同来核验的人一起复测。", -3,
                     facility: TechnologyPlans.Find("technology_open_validation"),
                     outcome: "走到第三项，医生看出自家医院的用法不在原来的条件表里。工程师请他留一个方便再测的时段，把问题和记录一起放入联合核验日程。",
-                    commitmentHint: "各方会按「公开验证协议」共同确认可试的条件与可查的记录。"),
+                    commitmentHint: "医生翻到两份记录对不上的那一栏。「公开验证协议」一签，医院就能跟着复测这一项。"),
                 new StoryChoice("依照已约好的日程发布",
                     "先把能说明的试验条件讲清，把尚待核实的事留待另一次会面。", 4,
                     insightGain: 1,
@@ -168,11 +168,11 @@ namespace Game.Content
         private static RunLevelDefinition Refine(RunLevelDefinition room) => room.Name switch
         {
             "夜校里的图纸" => WithChoice(room, 1, choice => Commit(choice, "technology_training_shift",
-                "车间会照「夜校轮训表」安排学员跟班，请师傅记下每班能教的工序。")),
+                "「夜校轮训表」上得写明哪班带人。以后赶急单，也得给学徒留上机的时间。")),
             "人才回流潮" => WithChoice(room, 0, choice => Commit(choice, "technology_joint_bench",
-                "新课题组拿到钥匙后，会和现有团队按「联合试验台排班」共用工装。")),
+                "实验室能另开一间，工装却只有一套。两组人往后都得照「联合试验台排班」来。")),
             "成果转化之困" => WithChoice(room, 0, choice => Commit(choice, "technology_pilot_alliance",
-                "参加转化的工厂和实验室会组建「产学研中试联盟」，把各自要接手的工序写进排期。")),
+                "加入「产学研中试联盟」后，再碰上两件都合格却装不拢的事，车间和实验室得一起查。")),
             "第一次封锁" => WithChoice(room, 1, choice =>
                 new StoryChoice(choice.Name, choice.Description, 7, ProcurementBacklog, choice.InsightGain,
                     choice.Facility, choice.Outcome, choice.CommitmentHint, choice.StoryFlag, choice.RemovedStoryFlag)),

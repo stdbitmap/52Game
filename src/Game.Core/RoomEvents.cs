@@ -181,7 +181,25 @@ namespace Game.Core
             Copy(story, aftermath, rewardActionNames ?? RewardActionNames,
                 rewardActionDetails ?? RewardActionDetails, ConditionalBriefing);
 
+        public RunLevelDefinition WithNarrativePresentation(StoryDefinition story, string aftermath, string setback,
+            IEnumerable<(string Description, string Outcome)> rewardActionDetails, StoryDefinition encounterDecision,
+            string conditionalBriefing)
+        {
+            var conditional = ConditionalBriefing;
+            if (conditionalBriefing != null && conditional is { } current)
+                conditional = (current.RequiredFlag, conditionalBriefing);
+            return new RunLevelDefinition(Kind, Topic, Period, story, aftermath ?? Aftermath, RewardActionNames,
+                PreferredRewardCards, BenefitTarget, rewardActionDetails ?? RewardActionDetails, setback ?? Setback,
+                RewardCardGroups, encounterDecision ?? EncounterDecision, conditional);
+        }
+
         internal RunLevelDefinition WithStory(StoryDefinition story) => WithNarrative(story, Aftermath);
+
+        public RunLevelDefinition WithRewardCardIds(Func<string, string> revise) =>
+            new RunLevelDefinition(Kind, Topic, Period, Story, Aftermath, RewardActionNames,
+                PreferredRewardCards.Select(revise).Distinct(), BenefitTarget, RewardActionDetails, Setback,
+                RewardCardGroups.Select(group => (IReadOnlyList<string>)group.Select(revise).Distinct().ToArray()).ToArray(),
+                EncounterDecision, ConditionalBriefing);
 
         internal RunLevelDefinition WithBenefitTarget(long benefitTarget) =>
             new RunLevelDefinition(Kind, Topic, Period, Story, Aftermath, RewardActionNames, PreferredRewardCards,
@@ -266,14 +284,24 @@ namespace Game.Core
 
         public StoryChoice WithConditionalOutcome(string requiredFlag, string text) => Copy(Card, (requiredFlag, text));
 
-        public StoryChoice WithNarrative(string name, string description, string outcome) =>
-            new StoryChoice(name, description, FundsDelta, Card, InsightGain, Facility, outcome, CommitmentHint,
-                StoryFlag, RemovedStoryFlag, ConditionalOutcome);
+        public StoryChoice WithNarrative(string name, string description, string outcome,
+            string commitmentHint = null, string conditionalOutcome = null)
+        {
+            var conditional = ConditionalOutcome;
+            if (conditionalOutcome != null && conditional is { } current)
+                conditional = (current.RequiredFlag, conditionalOutcome);
+            return new StoryChoice(name, description, FundsDelta, Card, InsightGain, Facility, outcome,
+                commitmentHint ?? CommitmentHint, StoryFlag, RemovedStoryFlag, conditional);
+        }
 
         internal StoryChoice WithCard(CardDefinition card) => Copy(card, ConditionalOutcome);
 
         internal StoryChoice WithFacility(FacilityDefinition facility) =>
             new StoryChoice(Name, Description, FundsDelta, Card, InsightGain, facility, Outcome, CommitmentHint,
+                StoryFlag, RemovedStoryFlag, ConditionalOutcome);
+
+        internal StoryChoice WithFundsDelta(int fundsDelta) =>
+            new StoryChoice(Name, Description, fundsDelta, Card, InsightGain, Facility, Outcome, CommitmentHint,
                 StoryFlag, RemovedStoryFlag, ConditionalOutcome);
 
         private StoryChoice Copy(CardDefinition card, (string RequiredFlag, string Text)? conditionalOutcome) =>

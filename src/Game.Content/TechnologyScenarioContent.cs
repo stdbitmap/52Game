@@ -10,10 +10,10 @@ namespace Game.Content
         internal static ScenarioDefinition Create(ScenarioDefinition previous)
         {
             var terms = new ScenarioTerms("technology", "东陆星辰", "科技点", "设施", new ScenarioText(
-                "你负责统筹东陆的工业与科研。从重启港口产线开始，在断供、人才流动和产业转型中积累科技点，迎接最后的封锁。",
+                "你负责东陆的工业和科研。港口的工人等着补发工资，实验室的经费只够撑到月底。眼下，接一笔代工订单就能让旧厂复工。可等到海外停供，谁能造出火箭上那枚缺不得的零件？",
                 routeTitle: "东陆星辰", battleTitle: "技术攻关", bossTitle: "最后的封锁", defeatTitle: "封锁线合拢",
-                defeatDescription: "生命值归零。封锁线合拢，最后一条试制线停转。读取区域检查点后，可以重新选择本区域的路线。"),
-                healthName: "生命值", bonusName: "方案");
+                defeatDescription: $"{previous.Terms.HealthName}耗尽，最后一条试制线停转。读取区域检查点后，可以重新选择本区域的路线。"),
+                healthName: previous.Terms.HealthName, bonusName: "方案");
             var starters = TechnologyCards.CreateStarters(TechnologyRouteContent.Opening.Choices);
             var route = TechnologyRouteContent.Create(OrdinaryTarget);
             var commonPlans = new[]

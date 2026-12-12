@@ -277,7 +277,11 @@
 
 .room-event-commitment {
     margin-top: 6px;
-    color: #cdaa9d;
+    color: #ff9990;
+}
+.room-event-reward-hint {
+    margin-top: 6px;
+    color: #a9cef4;
 }
 .room-context-hint { margin-top: 11px; padding: 4px 8px; border-left-width: 2px; border-left-color: #ac7969; font-size: 14px; }
 .room-story-recall-title { margin: 17px 0 5px 0; padding: 0; color: #d7c498; font-size: 13px; -unity-font-style: bold; }

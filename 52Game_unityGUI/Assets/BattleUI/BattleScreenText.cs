@@ -7,6 +7,35 @@ namespace Game.UnityUI
     /// <summary>用当前剧本术语显示效果和命令失败原因。</summary>
     internal static class BattleScreenText
     {
+        // 卡面合并重复的压入与奖励，逐步结算和详情仍展示每条效果。
+        internal static string CardSummary(CardDefinition card, string benefitName)
+        {
+            var effects = card.Effects;
+            var lines = new List<string>();
+            for (int i = 0; i < effects.Count; i++)
+            {
+                var effect = effects[i];
+                if (i + 1 < effects.Count && effect.Kind == CardEffectKind.PushToQueue &&
+                    effect.Source == CardEffectZone.DrawPile && effect.Condition == CardEffectCondition.Always &&
+                    effects[i + 1].Kind == CardEffectKind.GainBenefit && effects[i + 1].RepeatCount == 1 &&
+                    effects[i + 1].Condition == CardEffectCondition.PreviousEffectPushedCard)
+                {
+                    var bonus = effects[i + 1];
+                    int count = 1;
+                    while (i + 3 < effects.Count && effects[i + 2] == effect && effects[i + 3] == bonus)
+                    {
+                        count++;
+                        i += 2;
+                    }
+                    lines.Add($"从抽牌堆压入至多 {count} 张{MatchingCardName(effect)}，每成功压入一张，{benefitName} +{bonus.Amount}");
+                    i++;
+                }
+                else
+                    lines.Add(Effect(effect, benefitName));
+            }
+            return string.Join("\n", lines);
+        }
+
         internal static string Effect(CardEffect effect, string benefitName) =>
             DescribeEffect(effect, benefitName, nextTurn: false);
 
@@ -119,6 +148,7 @@ namespace Game.UnityUI
             CardEffectZone.Hand => "加入手牌",
             CardEffectZone.DrawPileTop => "置于抽牌堆顶",
             CardEffectZone.DrawPileBottom => "置于抽牌堆底",
+            CardEffectZone.Removed => "移出本场挑战",
             _ => $"移到{ZoneName(destination)}"
         };
 
@@ -152,8 +182,8 @@ namespace Game.UnityUI
                 FacilityEffect.LaterTurnDraw => $"从第 2 回合起，每回合额外抽 {amount} 张牌，受手牌上限限制",
                 FacilityEffect.QueueCapacity => $"每回合基础队列容量 +{amount}，最多 8 槽",
                 FacilityEffect.TurnBenefit => $"每回合开始时，{scenario.BenefitName} +{amount}",
-                FacilityEffect.VictoryRecovery => $"挑战获胜后恢复 {amount} {scenario.HealthName}，最多恢复至开局值",
-                FacilityEffect.LossProtection => $"普通挑战失败时少扣 {amount} {scenario.HealthName}",
+                FacilityEffect.VictoryRecovery => $"挑战获胜后恢复 {amount} 点{scenario.HealthName}，最多恢复至开局值",
+                FacilityEffect.LossProtection => $"普通挑战失败时少扣 {amount} 点{scenario.HealthName}",
                 _ => "旧版加成，无被动效果"
             };
             long cost = (long)bonus.DrawbackAmount * level;
@@ -162,7 +192,7 @@ namespace Game.UnityUI
                 FacilityEffect.OpeningDraw => $"开局少抽 {cost} 张牌，最少抽 1 张",
                 FacilityEffect.LaterTurnDraw => $"从第 2 回合起，每回合的基础抽牌少 {cost} 张，最少抽 1 张",
                 FacilityEffect.QueueCapacity => $"每回合基础队列容量 -{cost}，至少 1 槽",
-                FacilityEffect.FirstTurnHealthCost => $"首回合结算额外扣除 {cost} {scenario.HealthName}",
+                FacilityEffect.FirstTurnHealthCost => $"首回合结算额外扣除 {cost} 点{scenario.HealthName}",
                 _ => null
             };
             return drawback == null ? benefit : $"{benefit}\n{drawback}";

@@ -166,7 +166,8 @@ namespace Game.Core
             long partialBenefitTarget = 0,
             int battleRareCardChancePercent = 0,
             bool useUnifiedEndings = false,
-            int rewardRoomRecovery = 0)
+            int rewardRoomRecovery = 0,
+            bool scaleTurnHealthCost = false, int rareChancePerCandidate = 0)
         {
             Scenario = scenario ?? throw new ArgumentNullException(nameof(scenario));
             StarterSets = Copy(starterSets, nameof(starterSets));
@@ -206,6 +207,10 @@ namespace Game.Core
             {
                 throw new ArgumentOutOfRangeException(nameof(battleRareCardChancePercent));
             }
+            if (rareChancePerCandidate is < 0 or > 100)
+                throw new ArgumentOutOfRangeException(nameof(rareChancePerCandidate));
+            if (rareChancePerCandidate > 0 && battleRareCardChancePercent > 0)
+                throw new ArgumentException("Only one rare card roll rule can be enabled.");
             if (rewardRoomRecovery < 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(rewardRoomRecovery));
@@ -225,8 +230,10 @@ namespace Game.Core
             UseRewardPackages = useRewardPackages;
             ManualPlans = manualPlans;
             BattleRareCardChancePercent = battleRareCardChancePercent;
+            RareChancePerCandidate = rareChancePerCandidate;
             UseUnifiedEndings = useUnifiedEndings;
             RewardRoomRecovery = rewardRoomRecovery;
+            ScaleTurnHealthCost = scaleTurnHealthCost;
 
             if (StarterSets.Count == 0)
             {
@@ -293,8 +300,10 @@ namespace Game.Core
         internal bool UseRewardPackages { get; }
         internal bool ManualPlans { get; }
         internal int BattleRareCardChancePercent { get; }
+        internal int RareChancePerCandidate { get; }
         internal bool UseUnifiedEndings { get; }
         internal int RewardRoomRecovery { get; }
+        internal bool ScaleTurnHealthCost { get; }
 
         public RunDefinition WithRevisedLevels(IEnumerable<RunLevelDefinition> levels) =>
             NextRevision(levels, UseRewardPackages);
@@ -305,11 +314,14 @@ namespace Game.Core
             NextRevision(null, UseRewardPackages, goal: 1800, route: route ?? throw new ArgumentNullException(nameof(route)));
 
         public RunDefinition WithRevisedRouteContent(IEnumerable<(RunLevelDefinition Room, RouteStage Stages)> rooms,
-            IEnumerable<StarterSet> starters)
+            IEnumerable<StarterSet> starters, Func<RouteStage, string> stageIntro = null, ScenarioTerms scenario = null,
+            RunReward rareCardRemoval = null, bool avoidPathRepeats = false)
         {
-            var route = new RunRouteDefinition(rooms, Route.OrdinaryTarget, Route.StageIntro, Route.AvoidAdjacentRepeats);
+            var route = new RunRouteDefinition(rooms, Route.OrdinaryTarget, stageIntro ?? Route.StageIntro,
+                Route.AvoidAdjacentRepeats, avoidPathRepeats || Route.AvoidPathRepeats);
             var stories = route.Rooms.Where(entry => entry.Room.Kind == MapRoomKind.Event).Select(entry => entry.Room.Story);
-            return NextRevision(null, UseRewardPackages, route: route, starterSets: starters, stories: stories);
+            return NextRevision(null, UseRewardPackages, route: route, starterSets: starters, stories: stories,
+                scenario: scenario, rareCardRemoval: rareCardRemoval);
         }
 
         public RunDefinition WithManualPlans(IEnumerable<FacilityDefinition> commonPlans, IEnumerable<FacilityDefinition> rarePlans,
@@ -317,6 +329,12 @@ namespace Game.Core
                 commonFacilities: commonPlans, rareFacilities: rarePlans, manualPlans: true);
 
         public RunDefinition WithRevisedCards(Func<CardDefinition, CardDefinition> revise) => WithRevisedContent(revise);
+
+        public RunDefinition WithRewardCardPool(IEnumerable<CardDefinition> common, IEnumerable<CardDefinition> rare,
+            Func<CardDefinition, CardDefinition> revise, int rareChancePerCandidate,
+            Func<RunLevelDefinition, RunLevelDefinition> reviseRoom = null) =>
+            WithRevisedContent(revise, reviseRoom, battleRareCardChancePercent: 0, commonCards: common,
+                rareCards: rare, rareChancePerCandidate: rareChancePerCandidate);
 
         public RunDefinition WithPlaytestFeedback(Func<CardDefinition, CardDefinition> reviseCard,
             Func<RunLevelDefinition, RunLevelDefinition> reviseRoom, ScenarioTerms scenario) =>
@@ -345,9 +363,31 @@ namespace Game.Core
                 bossTarget: bossTarget, useUnifiedEndings: true, rewardRoomRecovery: rewardRoomRecovery);
         }
 
+        public RunDefinition WithHealthAndRewardTuning(Func<int, int> reviseEventRecovery, int rewardRoomRecovery,
+            int battleRareCardChancePercent)
+        {
+            RunLevelDefinition ReviseEvent(RunLevelDefinition room)
+            {
+                var story = room.Story;
+                if (room.Kind != MapRoomKind.Event || !story.Choices.Any(choice => choice.FundsDelta > 0))
+                    return room;
+
+                var choices = story.Choices.Select(choice => choice.FundsDelta > 0
+                    ? choice.WithFundsDelta(reviseEventRecovery(choice.FundsDelta)) : choice);
+                return room.WithStory(new StoryDefinition(story.Name, story.Description, choices, story.RandomCardChoiceIndex));
+            }
+
+            var route = new RunRouteDefinition(Route.Rooms.Select(entry => (ReviseEvent(entry.Room), entry.Stages)),
+                Route.OrdinaryTarget, Route.StageIntro, Route.AvoidAdjacentRepeats, Route.AvoidPathRepeats);
+            var stories = route.Rooms.Where(entry => entry.Room.Kind == MapRoomKind.Event).Select(entry => entry.Room.Story);
+            return NextRevision(null, UseRewardPackages, route: route, stories: stories, scaleTurnHealthCost: true,
+                rewardRoomRecovery: rewardRoomRecovery, battleRareCardChancePercent: battleRareCardChancePercent);
+        }
+
         private RunDefinition WithRevisedContent(Func<CardDefinition, CardDefinition> reviseCard,
             Func<RunLevelDefinition, RunLevelDefinition> reviseRoom = null, ScenarioTerms scenario = null,
-            int? battleRareCardChancePercent = null)
+            int? battleRareCardChancePercent = null, IEnumerable<CardDefinition> commonCards = null,
+            IEnumerable<CardDefinition> rareCards = null, int? rareChancePerCandidate = null)
         {
             StoryChoice ReviseChoice(StoryChoice choice) => ReviseStoryChoice(choice, reviseCard);
             StoryDefinition ReviseStory(StoryDefinition story) => ReviseStoryRewards(story, reviseCard);
@@ -359,11 +399,12 @@ namespace Game.Core
 
             var route = Route == null ? null
                 : new RunRouteDefinition(Route.Rooms.Select(entry => (ReviseLevel(entry.Room), entry.Stages)),
-                    Route.OrdinaryTarget, Route.StageIntro, Route.AvoidAdjacentRepeats);
+                    Route.OrdinaryTarget, Route.StageIntro, Route.AvoidAdjacentRepeats, Route.AvoidPathRepeats);
             return NextRevision(Levels.Count == 0 ? null : Levels.Select(ReviseLevel), UseRewardPackages, route: route,
                 starterSets: StarterSets.Select(set => new StarterSet(set.Name, set.Cards.Select(reviseCard), ReviseChoice(set.OpeningChoice))),
-                commonCards: CommonCards.Select(reviseCard), rareCards: RareCards.Select(reviseCard), stories: Stories.Select(ReviseStory),
-                scenario: scenario, battleRareCardChancePercent: battleRareCardChancePercent);
+                commonCards: commonCards ?? CommonCards.Select(reviseCard), rareCards: rareCards ?? RareCards.Select(reviseCard),
+                stories: Stories.Select(ReviseStory), scenario: scenario, battleRareCardChancePercent: battleRareCardChancePercent,
+                rareChancePerCandidate: rareChancePerCandidate);
         }
 
         private static StoryChoice ReviseStoryChoice(StoryChoice choice, Func<CardDefinition, CardDefinition> reviseCard,
@@ -391,7 +432,8 @@ namespace Game.Core
             IEnumerable<FacilityDefinition> rareFacilities = null, bool? manualPlans = null, IEnumerable<StarterSet> starterSets = null,
             IEnumerable<CardDefinition> commonCards = null, IEnumerable<CardDefinition> rareCards = null,
             IEnumerable<StoryDefinition> stories = null, ScenarioTerms scenario = null, int? battleRareCardChancePercent = null,
-            long? bossTarget = null, bool? useUnifiedEndings = null, int? rewardRoomRecovery = null) =>
+            long? bossTarget = null, bool? useUnifiedEndings = null, int? rewardRoomRecovery = null,
+            bool? scaleTurnHealthCost = null, RunReward rareCardRemoval = null, int? rareChancePerCandidate = null) =>
             new RunDefinition(
             scenario ?? Scenario, starterSets ?? StarterSets, commonCards ?? CommonCards, rareCards ?? RareCards,
             commonFacilities ?? CommonFacilities, rareFacilities ?? RareFacilities,
@@ -402,11 +444,12 @@ namespace Game.Core
             totalBenefitTarget: goal ?? TotalBenefitTarget, scaleChallengeTargets: ScaleChallengeTargets,
             cardRewardChoices: CardRewardChoices, varyBattleTurns: VaryBattleTurns, groupRewardOptions: GroupRewardOptions,
             upgradeRepeatedBonuses: UpgradeRepeatedBonuses, chargeHealthEachTurn: ChargeHealthEachTurn,
-            openingTargetReduction: OpeningTargetReduction, rareCardRemoval: RareCardRemoval,
+            openingTargetReduction: OpeningTargetReduction, rareCardRemoval: rareCardRemoval ?? RareCardRemoval,
             useRewardPackages: useRewardPackages, route: route ?? Route, manualPlans: manualPlans ?? ManualPlans,
             partialBenefitTarget: PartialBenefitTarget, battleRareCardChancePercent: battleRareCardChancePercent ?? BattleRareCardChancePercent,
+            rareChancePerCandidate: rareChancePerCandidate ?? RareChancePerCandidate,
             useUnifiedEndings: useUnifiedEndings ?? UseUnifiedEndings,
-            rewardRoomRecovery: rewardRoomRecovery ?? RewardRoomRecovery);
+            rewardRoomRecovery: rewardRoomRecovery ?? RewardRoomRecovery, scaleTurnHealthCost: scaleTurnHealthCost ?? ScaleTurnHealthCost);
 
         internal ChallengeDefinition CreateEncounter(StarterSet starter, MapRoom room, long seed)
         {
@@ -589,8 +632,19 @@ namespace Game.Core
         public RunLevelDefinition GetLevel(int floor) => floor >= 1 && floor <= _definition.Levels.Count
             ? _definition.Levels[floor - 1] : null;
 
-        public int GetTurnHealthCost(int turn) => !_definition.ChargeHealthEachTurn || turn < 1 ? 0
-            : (int)Math.Min(int.MaxValue, (long)turn + (turn == 1 ? BonusTotal(FacilityEffect.FirstTurnHealthCost) : 0));
+        public int GetTurnHealthCost(int turn)
+        {
+            if (!_definition.ChargeHealthEachTurn || turn < 1)
+                return 0;
+
+            long cost = turn;
+            // The surcharge leaves the first two rounds cheap and builds pressure in longer encounters.
+            if (_definition.ScaleTurnHealthCost)
+                cost += (long)(turn * Math.Log(turn, 2) / 3);
+            if (turn == 1)
+                cost += BonusTotal(FacilityEffect.FirstTurnHealthCost);
+            return (int)Math.Min(int.MaxValue, cost);
+        }
 
         private bool PayTurnHealth(int turn)
         {

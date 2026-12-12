@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using Game.Contracts;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -235,8 +234,7 @@ namespace Game.UnityUI
 
         internal static Label CreateDescription(CardDefinition definition, string benefitName, string className)
         {
-            var description = new Label(string.Join("\n",
-                definition.Effects.Select(effect => BattleScreenText.Effect(effect, benefitName))))
+            var description = new Label(BattleScreenText.CardSummary(definition, benefitName))
             {
                 name = "card-description",
                 enableRichText = false,

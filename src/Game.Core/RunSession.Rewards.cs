@@ -57,7 +57,7 @@ namespace Game.Core
         public string Outcome { get; }
         public IReadOnlyList<RewardItem> Items { get; }
         public string CommitmentHint { get; }
-        internal StoryChoice StoryChoice { get; }
+        public StoryChoice StoryChoice { get; }
     }
 
     public sealed class RewardReceipt
@@ -208,6 +208,9 @@ namespace Game.Core
         private IReadOnlyList<RewardPackage> CreateBattleAndRoomPackages(RewardRoomEvent room, int recovery)
         {
             var packages = new List<RewardPackage>();
+            // 普通包的每个候选独立判定，方案包附带的选牌也单独抽取。旧版保留战后整场一次判定。
+            var rarePool = !room.IsRare && !IsPractice && _definition.RareChancePerCandidate > 0
+                ? _definition.RareCards.ToList() : null;
             var cardCompanion = room.Options.LastOrDefault(option => option.Card != null || option.CardChoices.Count > 0);
             for (int index = 0; index < room.Options.Count; index++)
             {
@@ -221,8 +224,8 @@ namespace Game.Core
                 if (recovery != 0)
                     items.Add(new RewardItem(RewardItemKind.Health, amount: recovery));
                 if (bonus && cardCompanion != null)
-                    items.Add(ToRewardItem(cardCompanion));
-                items.Add(ToRewardItem(option));
+                    items.Add(ToRewardItem(cardCompanion, rarePool));
+                items.Add(ToRewardItem(option, rarePool));
                 packages.Add(new RewardPackage(title, description, option.Outcome ?? RewardOutcome(null), items));
             }
             if (packages.Count == 0)
@@ -235,14 +238,28 @@ namespace Game.Core
             return packages.AsReadOnly();
         }
 
-        private RewardItem ToRewardItem(RunReward reward)
+        private RewardItem ToRewardItem(RunReward reward, List<CardDefinition> rarePool)
         {
             if (reward.RemovesCard)
                 return new RewardItem(RewardItemKind.RemoveCard);
             if (reward.Facility != null)
                 return PlanItem(reward.Facility);
             if (reward.CardChoices.Count > 1)
-                return new RewardItem(RewardItemKind.ChooseCard, candidates: reward.CardChoices);
+            {
+                if (rarePool == null)
+                    return new RewardItem(RewardItemKind.ChooseCard, candidates: reward.CardChoices);
+
+                var candidates = reward.CardChoices.ToArray();
+                for (int slot = 0; slot < candidates.Length; slot++)
+                {
+                    if (rarePool.Count == 0 || _random.Next(100) >= _definition.RareChancePerCandidate)
+                        continue;
+                    int index = _random.Next(rarePool.Count);
+                    candidates[slot] = rarePool[index];
+                    rarePool.RemoveAt(index);
+                }
+                return new RewardItem(RewardItemKind.ChooseCard, candidates: Array.AsReadOnly(candidates));
+            }
             return new RewardItem(RewardItemKind.Card, card: reward.Card ?? reward.CardChoices[0]);
         }
 

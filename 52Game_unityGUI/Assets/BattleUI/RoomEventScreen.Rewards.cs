@@ -36,12 +36,7 @@ namespace Game.UnityUI
                     }
                 });
                 footer.parent.AddToClassList("room-package-option");
-                if (!string.IsNullOrEmpty(package.CommitmentHint))
-                {
-                    var hint = Label(package.CommitmentHint, "room-event-option-description");
-                    hint.AddToClassList("room-event-commitment");
-                    footer.parent.Insert(footer.parent.childCount - 1, hint);
-                }
+                AddOptionHint(footer, RewardOptionHint.For(_run, index, revealed, package));
                 AddInsightButton(footer, index, revealed, subject: "内容");
             }
         }

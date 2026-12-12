@@ -21,12 +21,13 @@ namespace Game.Core
 
         public RunRouteDefinition(IEnumerable<(RunLevelDefinition Room, RouteStage Stages)> rooms,
             Func<int, int, long?> ordinaryTarget = null, Func<RouteStage, string> stageIntro = null,
-            bool avoidAdjacentRepeats = false)
+            bool avoidAdjacentRepeats = false, bool avoidPathRepeats = false)
         {
             Rooms = Array.AsReadOnly((rooms ?? throw new ArgumentNullException(nameof(rooms))).ToArray());
             OrdinaryTarget = ordinaryTarget;
             StageIntro = stageIntro;
-            AvoidAdjacentRepeats = avoidAdjacentRepeats;
+            AvoidPathRepeats = avoidPathRepeats;
+            AvoidAdjacentRepeats = avoidAdjacentRepeats || avoidPathRepeats;
             foreach (var kind in new[] { MapRoomKind.Start, MapRoomKind.RareReward, MapRoomKind.Boss })
             {
                 var anchors = Rooms.Where(item => item.Room.Kind == kind).Select(item => item.Room).ToArray();
@@ -51,6 +52,7 @@ namespace Game.Core
         internal Func<int, int, long?> OrdinaryTarget { get; }
         internal Func<RouteStage, string> StageIntro { get; }
         internal bool AvoidAdjacentRepeats { get; }
+        internal bool AvoidPathRepeats { get; }
 
         internal IReadOnlyList<RunLevelDefinition> Candidates(int floor, MapRoomKind kind) =>
             _pools[(kind is MapRoomKind.Start or MapRoomKind.RareReward or MapRoomKind.Boss
@@ -122,7 +124,93 @@ namespace Game.Core
                 }
                 layers[index] = Array.AsReadOnly(rooms);
             }
+            if (route.AvoidPathRepeats)
+                SeparateRepeatedRooms(layers, route, new RunRandom(random.Seed ^ 0x52A71));
             return new RunMap(layers);
+        }
+
+        // 同层或同一路线上能遇到的节点尽量不同。互斥的岔路可以共用题材。
+        private static Dictionary<int, HashSet<int>> BuildRoomConflicts(IReadOnlyList<MapRoom>[] layers,
+            RunRouteDefinition route, Dictionary<int, MapRoom> rooms)
+        {
+            var stages = route.Rooms.GroupBy(entry => entry.Room.Name)
+                .ToDictionary(group => group.Key, group => group.Aggregate((RouteStage)0, (mask, entry) => mask | entry.Stages));
+            var conflicts = rooms.Keys.ToDictionary(id => id, _ => new HashSet<int>());
+            var ancestors = rooms.Keys.ToDictionary(id => id, _ => new HashSet<int>());
+            foreach (var layer in layers)
+            {
+                foreach (var room in layer)
+                {
+                    foreach (int next in room.NextRoomIds)
+                    {
+                        ancestors[next].UnionWith(ancestors[room.Id]);
+                        ancestors[next].Add(room.Id);
+                    }
+                    if (room.Kind is not (MapRoomKind.Battle or MapRoomKind.Event))
+                        continue;
+                    var sharedStages = route.Candidates(room.Floor, room.Kind)
+                        .Aggregate((RouteStage)0, (mask, item) => mask | stages[item.Name]);
+                    foreach (int id in ancestors[room.Id].Concat(layer.Select(other => other.Id)))
+                    {
+                        if (id == room.Id || rooms[id].Kind != room.Kind)
+                            continue;
+                        if ((sharedStages & StageForFloor(rooms[id].Floor)) == 0)
+                            continue;
+                        conflicts[room.Id].Add(id);
+                        conflicts[id].Add(room.Id);
+                    }
+                }
+            }
+
+            return conflicts;
+        }
+
+        // 先排可选题材最少的节点，避免几条支路把汇合点的候选用完。
+        // 同等条件优先保留初抽结果，其余用独立随机序列抽取。
+        private static void SeparateRepeatedRooms(IReadOnlyList<MapRoom>[] layers,
+            RunRouteDefinition route, RunRandom tieBreaker)
+        {
+            var rooms = layers.SelectMany(layer => layer).ToDictionary(room => room.Id);
+            var conflicts = BuildRoomConflicts(layers, route, rooms);
+            var selected = new Dictionary<int, RunLevelDefinition>();
+            var pending = layers.SelectMany(layer => layer)
+                .Where(room => room.Kind is MapRoomKind.Battle or MapRoomKind.Event).ToList();
+            var pools = pending.ToDictionary(room => room.Id, room => route.Candidates(room.Floor, room.Kind));
+            var available = pending.ToDictionary(room => room.Id, room => new List<RunLevelDefinition>(pools[room.Id]));
+            var uses = new Dictionary<RunLevelDefinition, int>();
+            while (pending.Count > 0)
+            {
+                var room = pending.OrderBy(node => available[node.Id].Count)
+                    .ThenByDescending(node => conflicts[node.Id].Count).First();
+                pending.Remove(room);
+                var choices = available[room.Id];
+                if (choices.Count == 0)
+                {
+                    // 候选不足时优先保住同层和直接相连的节点，再尽量拉开间隔。
+                    var fixedPeers = conflicts[room.Id].Where(selected.ContainsKey).ToArray();
+                    int Gap(RunLevelDefinition item) => fixedPeers.Where(id => selected[id].Name == item.Name)
+                        .Min(id => Math.Abs(rooms[id].Floor - room.Floor));
+                    int best = pools[room.Id].Max(Gap);
+                    choices = pools[room.Id].Where(item => Gap(item) == best).ToList();
+                }
+                int Count(RunLevelDefinition item) => uses.TryGetValue(item, out int n) ? n : 0;
+                int leastUsed = choices.Min(Count);
+                var bestChoices = choices.Where(item => Count(item) == leastUsed).ToArray();
+                var chosen = bestChoices.Contains(room.Content) ? room.Content : bestChoices[tieBreaker.Next(bestChoices.Length)];
+                selected[room.Id] = chosen;
+                uses[chosen] = Count(chosen) + 1;
+                foreach (int id in conflicts[room.Id])
+                    available[id].RemoveAll(item => item.Name == chosen.Name);
+            }
+            MapRoom WithSelectedContent(MapRoom room)
+            {
+                if (!selected.TryGetValue(room.Id, out var item) || item == room.Content)
+                    return room;
+                return new MapRoom(room.Id, room.Floor, room.Column, room.Kind, room.NextRoomIds.ToList(),
+                    room.HorizontalPosition, item);
+            }
+            for (int i = 0; i < layers.Length; i++)
+                layers[i] = Array.AsReadOnly(layers[i].Select(WithSelectedContent).ToArray());
         }
 
         private static IReadOnlyList<RunLevelDefinition>[] CandidatesForFloor(RunRouteDefinition route,

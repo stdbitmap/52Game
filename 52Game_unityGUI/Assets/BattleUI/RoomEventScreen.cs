@@ -290,6 +290,7 @@ namespace Game.UnityUI
                         Render();
                     }
                 }, affordable);
+                AddOptionHint(footer, RewardOptionHint.For(_run, index, known, choice));
                 if (hasMechanicalEffects)
                 {
                     AddInsightButton(footer, index, known);
@@ -321,11 +322,12 @@ namespace Game.UnityUI
                 var reward = room.Options[index];
                 if (room.ShowCardChoices && reward.Card != null)
                 {
-                    AddOption(stage, "听取经验", "与参与者聊聊他们在现场用过的办法。",
+                    var cardFooter = AddOption(stage, "听取经验", "与参与者聊聊他们在现场用过的办法。",
                         null, "run-open-card-reward", () =>
                             OpenCardRewardDialog(legacyCards.Select(option => option.Card).ToArray(),
                                 choice => ClaimReward(legacyCards[choice].Index),
                                 opener: _root.Q<Button>("run-open-card-reward")));
+                    AddOptionHint(cardFooter, RewardOptionHint.For(_run, index, false, reward));
                     continue;
                 }
                 bool known = _run.IsOptionRevealed(index);
@@ -347,6 +349,7 @@ namespace Game.UnityUI
                             OpenSelectedCardReward();
                         }
                     });
+                AddOptionHint(footer, RewardOptionHint.For(_run, index, known, reward));
                 AddInsightButton(footer, index, known);
             }
 
@@ -693,6 +696,16 @@ namespace Game.UnityUI
                 });
             button.SetEnabled(!revealed && _run.State.Insight > 0);
             footer.Insert(0, button);
+        }
+
+        private static void AddOptionHint(VisualElement footer, (string Text, bool IsImportant) hint)
+        {
+            if (string.IsNullOrEmpty(hint.Text))
+                return;
+
+            var label = Label(hint.Text, "room-event-option-description");
+            label.AddToClassList(hint.IsImportant ? "room-event-commitment" : "room-event-reward-hint");
+            footer.parent.Insert(footer.parent.childCount - 1, label);
         }
 
         private void ReturnToMap()

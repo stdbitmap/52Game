@@ -35,30 +35,40 @@ namespace Game.Content
     /// <summary>主菜单、独立战斗和存档读取使用的剧本目录。</summary>
     public static class ScenarioCatalog
     {
+        internal const string EcologyHealth = "民意";
+        internal const string TechnologyHealth = "研发经费";
+        internal const string CultureHealth = "工坊信誉";
+        internal const string EconomyHealth = "周转金";
+
         public static IReadOnlyList<ScenarioDefinition> All { get; } = Array.AsReadOnly(new[]
         {
             TechnologyScenarioContent.Create(Create(new ScenarioTerms("technology", "科技", "科技点", "设施", new ScenarioText(
                     "带领研发团队验证方案，积累科技点，完成最终验收。",
-                    routeTitle: "研发路线", battleTitle: "技术验证", bossTitle: "项目验收", victoryTitle: "项目验收通过")),
+                    routeTitle: "研发路线", battleTitle: "技术验证", bossTitle: "项目验收", victoryTitle: "项目验收通过",
+                    defeatTitle: TechnologyHealth + "已耗尽"), healthName: TechnologyHealth),
                 "实验室补给", "一批备用器材送到了研发站。",
                 "联合试验", "邻近实验室有一项付费测试，也愿意提供实验记录。")),
             EcologyScenarioContent.Create(Create(new ScenarioTerms("ecology", "生态", "生态点", "保护区", new ScenarioText(
                     "沿调查路线恢复栖息地，积累生态点，推进区域修复。",
                     routeTitle: "生态修复路线", battleTitle: "栖息地修复", bossTitle: "修复评估", victoryTitle: "区域修复达标",
-                    defeatTitle: "民意已耗尽"), healthName: "民意", bonusName: "方案"),
+                    defeatTitle: EcologyHealth + "已耗尽"), healthName: EcologyHealth, bonusName: "方案"),
                 "巡护补给", "巡护站收到了补种和监测用的备用物资。",
                 "联合巡护", "附近的巡护队有一项付费任务，并带来了近期的监测记录。")),
             BambooScenario.Create(Create(new ScenarioTerms("culture", "文化", "文化点", "博物馆", new ScenarioText(
                     "整理地方档案和藏品，积累文化点，为联合展览做准备。",
-                    routeTitle: "策展路线", battleTitle: "展陈筹备", bossTitle: "联合展览", victoryTitle: "联合展览开幕")),
+                    routeTitle: "策展路线", battleTitle: "展陈筹备", bossTitle: "联合展览", victoryTitle: "联合展览开幕",
+                    defeatTitle: CultureHealth + "已耗尽"), healthName: CultureHealth),
                 "展务物资", "馆方送来了一批备用的展陈物资。",
                 "馆际合作", "合作馆正在寻找短期协作者，也开放了一批可付费查阅的档案。")),
             HardwareScenario.Create(Create(new ScenarioTerms("economy", "经济", "经济点", "子公司", new ScenarioText(
                     "推进经营项目，积累经济点，并提交本期经营成果。",
-                    routeTitle: "经营路线", battleTitle: "经营项目", bossTitle: "经营评审", victoryTitle: "经营评审通过")),
+                    routeTitle: "经营路线", battleTitle: "经营项目", bossTitle: "经营评审", victoryTitle: "经营评审通过",
+                    defeatTitle: EconomyHealth + "已耗尽"), healthName: EconomyHealth),
                 "调拨物资", "业务站收到了可供项目使用的一批备用物资。",
                 "商业合作", "附近的合作方有一份短期订单，并出售一份市场调查资料。"))
-        }.Select(PlaytestFeedback.Apply).Select(FollowupPlaytestFeedback.Apply).ToArray());
+        }.Select(PlaytestFeedback.Apply).Select(FollowupPlaytestFeedback.Apply)
+            .Select(FollowupPlaytestFeedback.ApplyHealthTuning).Select(EconomyNarrativeEdition.Apply)
+            .Select(RoutePoolExpansion.Apply).Select(SharedCardPool.Apply).ToArray());
 
         internal static IReadOnlyList<ScenarioTerms> Terms { get; } = Array.AsReadOnly(All.Select(item => item.Terms).ToArray());
 

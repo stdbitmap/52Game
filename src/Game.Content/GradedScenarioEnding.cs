@@ -8,6 +8,7 @@ namespace Game.Content
         {
             "ecology" => EcologyEnding(run),
             "culture" => BambooScenario.Ending(run),
+            "economy" when run.ContentRevision >= EconomyNarrativeEdition.Revision => EconomyNarrativeEdition.Ending(run),
             "economy" => HardwareScenario.Ending(run),
             _ => TechnologyEnding.ForRun(run)
         };
@@ -27,8 +28,8 @@ namespace Game.Content
                 RunEndingOutcome.Perfect => (story.VictoryTitle, story.VictoryDescription),
                 RunEndingOutcome.Standard => ("先守住这段河", story.PartialVictoryDescription),
                 _ => ("规划退回重议",
-                    "主持人把复核表放回桌上。两处沟口的水样缺了涨水那天的记录，扩建和治水要用多少人也没谈拢。新规划退回重议，来年能动的只有已经批下来的巡河经费。\n\n" +
-                    "周师傅把原先准备公布的用工表收起来，当面告诉工友哪些班暂时排不了。许婶留下来在旧图上圈出漏采的沟口。天快黑时，她跟你约好下次涨水就在桥头见，先把会上答不出的那一栏补上。")
+                    "「涨水那天呢？」主持人把两处沟口的记录翻回去。两张表，偏偏都空着同一天。扩建要多少人，治水还能留下多少人，会上也没谈拢。规划退回重议，来年只剩已经批下来的巡河经费。\n\n" +
+                    "周师傅收起用工表，走到门外，挨个告诉工友哪些班排不了。许婶借了支红笔，在旧图上圈出那两处沟口。\n\n「下回水一涨，我就去桥头。」她把笔还给你，「你从办公室过来，要走几分钟？」")
             };
         }
     }

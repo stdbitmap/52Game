@@ -1494,8 +1494,8 @@ namespace Game.UnityUI
             }
             if (_run.GetTurnHealthCost(1) > 0)
             {
-                int first = _run.GetTurnHealthCost(1);
-                content.Add(Label($"结算时消耗{challenge.Scenario.HealthName}。第 1 回合扣 {first}，后续按回合数扣。",
+                var costs = Enumerable.Range(1, challenge.TurnLimit).Select(_run.GetTurnHealthCost);
+                content.Add(Label($"各回合结算时依次扣除 {string.Join(" / ", costs)} 点{challenge.Scenario.HealthName}。",
                     "run-battle-intro-copy", "run-encounter-health-cost"));
             }
             var briefing = new ScrollView(ScrollViewMode.Vertical);

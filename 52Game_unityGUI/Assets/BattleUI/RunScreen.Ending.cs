@@ -60,7 +60,7 @@ namespace Game.UnityUI
             string title = lost ? story.DefeatTitle : reachedGoal ? story.VictoryTitle : "阶段性结局";
             string narrative = lost ? story.DefeatDescription
                 : reachedGoal ? story.VictoryDescription : story.PartialVictoryDescription;
-            string status = lost ? "民意耗尽" : reachedGoal ? "总收益达标" : "总收益未达标";
+            string status = lost ? $"{_run.Scenario.HealthName}耗尽" : reachedGoal ? "总收益达标" : "总收益未达标";
 
             _mapShell.SetEnabled(false);
             var overlay = Element($"run-ecology-ending is-{outcome} is-entering", "run-ecology-ending");
